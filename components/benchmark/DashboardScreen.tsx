@@ -22,6 +22,7 @@ import {
   TARGET_REFRESH_HZ,
   type StageMetric,
 } from "@/lib/benchmark/metrics";
+import { isGalaxyS24Base, S24_REFERENCE_NOTICE, S24_REFERENCE_PROFILE } from "@/lib/benchmark/s24-profile";
 
 const C = {
   bg: "#DCE8F0",
@@ -36,6 +37,20 @@ const C = {
   red: "#B94843",
   white: "#FFFFFF",
 };
+
+const S24_REFERENCE_ROWS = [
+  {
+    label: "DISPLAY",
+    value: `${S24_REFERENCE_PROFILE.display.sizeInches}\" ${S24_REFERENCE_PROFILE.display.technology} · ${S24_REFERENCE_PROFILE.display.resolution} · ${S24_REFERENCE_PROFILE.display.refreshRate} · ${S24_REFERENCE_PROFILE.display.peakBrightnessNits.toLocaleString()} nit peak · ${S24_REFERENCE_PROFILE.display.hdr}`,
+  },
+  {
+    label: "PROCESSOR / GPU",
+    value: `${S24_REFERENCE_PROFILE.chipset.name} · ${S24_REFERENCE_PROFILE.chipset.cpu} · ${S24_REFERENCE_PROFILE.chipset.gpu} (${S24_REFERENCE_PROFILE.chipset.regionNote})`,
+  },
+  { label: "MEMORY / BATTERY", value: `${S24_REFERENCE_PROFILE.ramGb} GB RAM · ${S24_REFERENCE_PROFILE.batteryMah.toLocaleString()} mAh` },
+  { label: "REAR CAMERAS", value: S24_REFERENCE_PROFILE.rearCameras.join(" · ") },
+  { label: "OS SUPPORT", value: S24_REFERENCE_PROFILE.osUpdates },
+];
 
 function MetricCard({ label, value, unit, note }: { label: string; value: string; unit?: string; note?: string }) {
   return (
@@ -79,7 +94,7 @@ export default function DashboardScreen() {
   const manufacturer = Device.manufacturer || "Unknown maker";
   const modelName = Device.modelName || "Unknown model";
   const modelId = Device.modelId || "model ID unavailable";
-  const isGalaxyS24 = /samsung/i.test(manufacturer) && (/galaxy\s*s24/i.test(modelName) || /SM-S92[0-9]/i.test(modelId));
+  const isGalaxyS24 = isGalaxyS24Base(manufacturer, modelName, modelId);
   const deviceLabel = `${manufacturer} ${modelName}`;
   const runLabel = useMemo(() => {
     if (bench.status === "running") return `RUNNING · ${bench.currentStage?.shortTitle ?? "TEST"}`;
@@ -245,6 +260,27 @@ export default function DashboardScreen() {
           <View style={styles.deviceDetailRow}><Text style={styles.detailLabel}>PROFILE</Text><Text style={styles.detailValue}>120 Hz ambition · 8.33 ms budget</Text></View>
         </View>
 
+        <View style={styles.sectionHeader}>
+          <View>
+            <Text style={styles.panelEyebrow}>REFERENCE DEVICE</Text>
+            <Text style={styles.sectionTitle}>{S24_REFERENCE_PROFILE.name} specifications</Text>
+          </View>
+          <Text style={styles.durationLabel}>TARGET ONLY</Text>
+        </View>
+        <View style={styles.referencePanel}>
+          <View style={styles.referenceBadgeRow}>
+            <Text style={styles.referenceBadge}>S24 REFERENCE PROFILE</Text>
+            <Text style={styles.referenceTarget}>NOT EMULATED</Text>
+          </View>
+          {S24_REFERENCE_ROWS.map((row) => (
+            <View key={row.label} style={styles.referenceSpecRow}>
+              <Text style={styles.referenceLabel}>{row.label}</Text>
+              <Text style={styles.referenceValue}>{row.value}</Text>
+            </View>
+          ))}
+          <Text style={styles.referenceNotice}>{S24_REFERENCE_NOTICE}</Text>
+        </View>
+
         <View style={styles.disclaimer}>
           <Text style={styles.disclaimerMark}>i</Text>
           <View style={{ flex: 1 }}>
@@ -344,6 +380,14 @@ const styles = StyleSheet.create({
   deviceDetailRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
   detailLabel: { color: C.muted, fontSize: 7, fontWeight: "900", letterSpacing: 0.6 },
   detailValue: { color: C.ink, fontSize: 8, fontWeight: "700", flexShrink: 1, textAlign: "right" },
+  referencePanel: { backgroundColor: C.surface, borderRadius: 15, borderWidth: 1, borderColor: C.line, padding: 13, gap: 9 },
+  referenceBadgeRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingBottom: 2 },
+  referenceBadge: { color: C.blueDark, fontSize: 8, fontWeight: "900", letterSpacing: 0.65 },
+  referenceTarget: { color: C.muted, fontSize: 7, fontWeight: "900", letterSpacing: 0.6 },
+  referenceSpecRow: { flexDirection: "row", alignItems: "flex-start", gap: 10, borderTopWidth: 1, borderTopColor: C.surfaceAlt, paddingTop: 8 },
+  referenceLabel: { color: C.muted, fontSize: 7, fontWeight: "900", letterSpacing: 0.45, width: 84 },
+  referenceValue: { color: C.ink, fontSize: 8, fontWeight: "700", lineHeight: 12, flex: 1 },
+  referenceNotice: { color: C.muted, fontSize: 8, lineHeight: 12, paddingTop: 2 },
   disclaimer: { flexDirection: "row", gap: 9, padding: 12, borderRadius: 12, backgroundColor: "#E9F0F4", borderWidth: 1, borderColor: C.line },
   disclaimerMark: { width: 16, height: 16, borderRadius: 8, textAlign: "center", overflow: "hidden", color: C.blueDark, backgroundColor: "#D3E2EA", fontWeight: "900", fontSize: 10, lineHeight: 16 },
   disclaimerTitle: { color: C.ink, fontSize: 9, fontWeight: "900", marginBottom: 3 },

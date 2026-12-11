@@ -140,11 +140,18 @@ export default function DashboardScreen() {
           </View>
         </View>
 
-        <GLBenchmarkView
-          mode={bench.activeStage}
-          onFrame={bench.onFrame}
-          onRendererInfo={(name, version) => { setRenderer(name); setGlVersion(version); }}
-        />
+        {bench.status === "idle" ? (
+          <View style={styles.glPlaceholder}>
+            <Text style={styles.placeholderKicker}>GRAPHICS IDLE · SAFE STARTUP</Text>
+            <Text style={styles.placeholderText}>The OpenGL scene stays off until you start the benchmark.</Text>
+          </View>
+        ) : (
+          <GLBenchmarkView
+            mode={bench.activeStage}
+            onFrame={bench.onFrame}
+            onRendererInfo={(name, version) => { setRenderer(name); setGlVersion(version); }}
+          />
+        )}
 
         <View style={styles.quickStats}>
           <View style={styles.quickStat}>
@@ -314,6 +321,9 @@ const styles = StyleSheet.create({
   s24Chip: { borderLeftWidth: 1, borderColor: C.line, paddingLeft: 10, paddingBottom: 3 },
   s24ChipMain: { color: C.blueDark, fontSize: 9, fontWeight: "900", letterSpacing: 0.8 },
   s24ChipSub: { color: C.muted, fontSize: 7, letterSpacing: 0.8, marginTop: 3 },
+  glPlaceholder: { height: 248, overflow: "hidden", borderRadius: 22, backgroundColor: "#101923", alignItems: "center", justifyContent: "center", paddingHorizontal: 28, gap: 8 },
+  placeholderKicker: { color: "#7EE6C9", fontSize: 9, letterSpacing: 1.2, fontWeight: "900", textAlign: "center" },
+  placeholderText: { color: "#DCE8F0", fontSize: 11, lineHeight: 16, textAlign: "center" },
   quickStats: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", backgroundColor: "#E9F0F4", borderWidth: 1, borderColor: C.line, borderRadius: 14, paddingVertical: 11, paddingHorizontal: 10 },
   quickStat: { flex: 1, alignItems: "center", gap: 3 },
   quickValue: { color: C.ink, fontSize: 16, fontWeight: "800", fontVariant: ["tabular-nums"] },

@@ -90,6 +90,8 @@ export default function DashboardScreen() {
 
   const resultList = bench.status === "complete" ? bench.results : bench.lastReport?.stages ?? [];
   const currentMetric = bench.results[bench.results.length - 1] ?? bench.lastReport?.stages[bench.lastReport.stages.length - 1] ?? null;
+  const runStamp = bench.lastReport ? new Date(bench.lastReport.startedAt).toLocaleString() : "—";
+  const runDuration = bench.lastReport ? `${(bench.lastReport.durationMs / 1000).toFixed(1)}s TOTAL` : "—";
 
   return (
     <SafeAreaView style={styles.safe} edges={["top", "left", "right"]}>
@@ -209,6 +211,14 @@ export default function DashboardScreen() {
           <Text style={styles.durationLabel}>5 SEC EACH</Text>
         </View>
         <View style={styles.resultsPanel}>
+          {resultList.length ? (
+            <View style={styles.runMetaRow}>
+              <Text style={styles.runMetaText}>
+                RUN {runStamp} · {runDuration}
+              </Text>
+              <Text style={styles.runMetaText}>ON-DEVICE FRAME INTERVALS</Text>
+            </View>
+          ) : null}
           {resultList.length ? resultList.map((metric) => <ResultRow key={metric.stageId} metric={metric} />) : BENCHMARK_STAGES.map((stage, index) => (
             <View key={stage.id} style={styles.previewStageRow}>
               <View style={styles.stageNumber}><Text style={styles.stageNumberText}>0{index + 1}</Text></View>
@@ -320,6 +330,8 @@ const styles = StyleSheet.create({
   metricUnit: { color: C.blue, fontSize: 9, fontWeight: "800" },
   metricNote: { color: C.muted, fontSize: 8, marginTop: 2 },
   resultsPanel: { backgroundColor: C.surface, borderRadius: 15, borderWidth: 1, borderColor: C.line, paddingHorizontal: 13 },
+  runMetaRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingTop: 11, paddingBottom: 9, borderBottomWidth: 1, borderBottomColor: C.surfaceAlt, gap: 8 },
+  runMetaText: { color: C.muted, fontSize: 7, fontWeight: "900", letterSpacing: 0.7, fontVariant: ["tabular-nums"], flexShrink: 1 },
   resultRow: { paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: C.surfaceAlt, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
   resultLeft: { flexDirection: "row", alignItems: "center", gap: 9, flex: 1 },
   resultDot: { width: 6, height: 6, borderRadius: 4 },

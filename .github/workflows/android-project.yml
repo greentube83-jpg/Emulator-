@@ -1,0 +1,157 @@
+name: External Android Project Pipeline
+
+on:
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: Public GitHub repository URL (HTTPS)
+        required: true
+        type: string
+      ref:
+        description: Branch, tag, or commit ref to build
+        required: true
+        default: main
+        type: string
+      gradle_tasks:
+        description: Space-separated Gradle tasks; supports modules (example: :app:testDebugUnitTest :app:assembleDebug)
+        required: true
+        default: test lint assembleDebug
+        type: string
+      emulator_smoke:
+        description: Install and launch the first produced APK on a hosted emulator
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: external-android-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  external-build:
+    name: Inspect, build, test, and capture evidence
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Validate public GitHub source
+        id: source
+        env:
+          SOURCE_URL: ${{ inputs.repository }}
+          SOURCE_REF: ${{ inputs.ref }}
+        run: |
+          python3 - <<'PY'
+          import os, re, urllib.parse
+          u=urllib.parse.urlparse(os.environ['SOURCE_URL'])
+          if u.scheme != 'https' or u.netloc.lower() != 'github.com' or u.query or u.fragment:
+              raise SystemExit('Only public HTTPS GitHub repositories are supported by this isolated workflow.')
+          parts=[p for p in u.path.strip('/').split('/') if p]
+          if len(parts) != 2 or not all(re.fullmatch(r'[A-Za-z0-9_.-]+', p) for p in parts):
+              raise SystemExit('Expected https://github.com/OWNER/REPOSITORY')
+          ref=os.environ['SOURCE_REF']
+          if not ref or len(ref)>200 or ref.startswith('-') or any(c in ref for c in '\n\r\0'):
+              raise SystemExit('Invalid ref')
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f:
+              f.write(f"clone_url=https://github.com/{parts[0]}/{parts[1]}.git\n")
+          PY
+
+      - name: Checkout requested source
+        env:
+          CLONE_URL: ${{ steps.source.outputs.clone_url }}
+          SOURCE_REF: ${{ inputs.ref }}
+        run: |
+          git clone --no-tags --depth 1 --branch "$SOURCE_REF" "$CLONE_URL" project
+          git -C project rev-parse HEAD | tee source-commit.txt
+          git -C project status --short --branch > source-status.txt
+
+      - name: Inspect project and record configuration
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, subprocess
+          root=pathlib.Path('project')
+          settings=list(root.rglob('settings.gradle'))+list(root.rglob('settings.gradle.kts'))
+          wrappers=list(root.rglob('gradlew'))
+          if not wrappers:
+              raise SystemExit('No Gradle wrapper found; refusing to use an ambient Gradle installation.')
+          excluded={'.git','build','.gradle','node_modules'}
+          modules=[]
+          for f in settings:
+              try:
+                  text=f.read_text(errors='ignore')
+                  import re
+                  modules += re.findall(r'include\s*\(?\s*[\'\"](:[^\'\"]+)',text)
+              except OSError: pass
+          manifests=[]
+          for f in root.rglob('AndroidManifest.xml'):
+              if not excluded.intersection(f.parts): manifests.append(str(f.relative_to(root)))
+          report={'root':str(root),'gradleWrappers':[str(x.relative_to(root)) for x in wrappers],
+                  'settingsFiles':[str(x.relative_to(root)) for x in settings],
+                  'declaredModules':sorted(set(modules)), 'manifests':manifests,
+                  'gradleProperties':[str(x.relative_to(root)) for x in root.rglob('gradle.properties') if not excluded.intersection(x.parts)]}
+          pathlib.Path('project-inspection.json').write_text(json.dumps(report,indent=2)+'\n')
+          print(json.dumps(report,indent=2))
+          PY
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Run configured Gradle tasks
+        env:
+          GRADLE_TASKS: ${{ inputs.gradle_tasks }}
+        run: |
+          python3 - <<'PY'
+          import os, shlex, subprocess
+          tasks=shlex.split(os.environ['GRADLE_TASKS'])
+          if not tasks or len(tasks)>30 or any(not t.startswith(':') and not t[0].isalpha() for t in tasks):
+              raise SystemExit('Provide up to 30 task names (e.g. test lint assembleDebug or :app:testDebugUnitTest).')
+          wrapper=next((p for p in __import__('pathlib').Path('project').rglob('gradlew') if '.git' not in p.parts and 'build' not in p.parts),None)
+          if wrapper is None: raise SystemExit('Gradle wrapper disappeared from workspace')
+          wrapper.chmod(0o755)
+          with open('gradle-output.txt','w') as log:
+              result=subprocess.run([str(wrapper.resolve()),'--no-daemon','--stacktrace',*tasks],cwd=wrapper.parent,stdout=log,stderr=subprocess.STDOUT)
+          if result.returncode: raise SystemExit(result.returncode)
+          PY
+
+      - name: Collect APK/AAB artifacts and provenance
+        if: always()
+        run: |
+          mkdir -p artifacts evidence
+          find project -type f \( -name '*.apk' -o -name '*.aab' \) -not -path '*/.gradle/*' -not -path '*/.git/*' -exec cp --parents {} artifacts/ \; || true
+          cp project-inspection.json source-commit.txt source-status.txt gradle-output.txt evidence/ 2>/dev/null || true
+          (cd artifacts && find . -type f -print0 | sort -z | xargs -0 -r sha256sum) > evidence/SHA256SUMS
+          python3 - <<'PY'
+          import json,os,pathlib,subprocess
+          m={'workflowRunId':os.environ.get('GITHUB_RUN_ID'),'repository':os.environ.get('GITHUB_REPOSITORY'),
+             'sourceCommit':pathlib.Path('source-commit.txt').read_text().strip() if pathlib.Path('source-commit.txt').exists() else None,
+             'gradleTasks':os.environ.get('GRADLE_TASKS',''),'artifacts':[]}
+          for p in pathlib.Path('artifacts').rglob('*'):
+              if p.is_file():
+                  h=subprocess.check_output(['sha256sum',str(p)],text=True).split()[0]
+                  m['artifacts'].append({'path':str(p.relative_to('artifacts')),'sha256':h,'bytes':p.stat().st_size})
+          pathlib.Path('evidence/build-report.json').write_text(json.dumps(m,indent=2)+'\n')
+          PY
+        env:
+          GRADLE_TASKS: ${{ inputs.gradle_tasks }}
+
+      - name: Upload APK/AAB and build evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: external-android-${{ github.run_id }}
+          path: |
+            artifacts/**
+            evidence/**
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Reject unsupported emulator smoke request explicitly
+        if: ${{ inputs.emulator_smoke }}
+        run: |
+          echo 'Generic APK installation is intentionally not attempted: application ID and launcher activity discovery vary by project and APK splits require bundletool. Use the repository-specific instrumentation workflow until the agent test adapter is configured.'
+          echo 'Build/test tasks and APK/AAB outputs are collected; runtime UI automation is not claimed.'

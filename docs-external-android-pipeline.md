@@ -1,0 +1,11 @@
+# External Android Project Pipeline (limited preview)
+
+The `External Android Project Pipeline` GitHub Actions workflow accepts a **public GitHub HTTPS repository**, a branch/tag/ref, a list of Gradle task names, and an optional emulator-smoke flag. It is manually dispatched from the repository's **Actions** tab. The build runs on an ephemeral GitHub-hosted runner with `contents: read`, checks for a Gradle wrapper, records the checked-out commit and a lightweight Gradle/module/manifest inventory, executes the requested wrapper tasks, and uploads generated APK/AAB files with SHA-256 checksums and a JSON provenance report.
+
+For a multi-module project, specify module-qualified tasks such as `:app:testDebugUnitTest :app:assembleDebug`. Task strings are split as arguments and passed directly to Gradle (not evaluated by a shell). Use only repositories and refs you are authorized to build. Building arbitrary source executes that source's Gradle plugins and build logic; do not add write tokens, signing keys, deployment credentials, or other secrets to this job.
+
+## Important boundaries
+
+This is a build-and-test-task runner, not yet a fully autonomous Android engineering agent. It does not clone private repositories, create isolated branches/PRs, edit source, diagnose and repair failures, loop repairs, or publish releases. The `emulator_smoke` option currently reports that runtime installation/UI testing is unavailable in the generic workflow; it does not claim a runtime pass. Generic install/test adapters need package/variant/split discovery and project-specific instrumentation. Release signing and publishing are intentionally excluded: use a separate protected GitHub Environment, scoped secrets, required reviewers, and a project-specific signing configuration before enabling them. No credentials are read from this repository by this workflow.
+
+The workflow currently pins Temurin JDK 17; projects requiring another JDK need a workflow input or configuration extension. Gradle tasks are configurable and can target multi-module Gradle projects, but the wrapper is expected to be discoverable in the repository tree. Build success, static analysis, and runtime verification are distinct claims: only requested Gradle tasks that actually ran can be reported as passed.

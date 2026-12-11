@@ -1,18 +1,21 @@
-name: Android APK
+name: Android Build and Emulator Smoke Test
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
 
 permissions:
   contents: read
 
 concurrency:
-  group: android-apk-${{ github.ref }}
-  cancel-in-progress: false
+  group: android-ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  build:
-    name: Build installable Android APK
+  build-and-emulator-smoke:
+    name: Build APK and run Android Emulator smoke test
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -30,6 +33,15 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: TypeScript checks
+        run: pnpm check
+
+      - name: Unit tests
+        run: pnpm test
+
+      - name: Lint
+        run: pnpm lint
+
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
@@ -40,14 +52,61 @@ jobs:
       - name: Generate Android native project
         run: CI=1 npx expo prebuild --platform android --no-install --non-interactive
 
+      - name: Read Android application id
+        run: |
+          APP_ID="$(npx expo config --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).android.package))')"
+          echo "APP_ID=$APP_ID" >> "$GITHUB_ENV"
+          echo "Android application id: $APP_ID"
+
       - name: Build debug APK
         working-directory: android
         run: ./gradlew --no-daemon assembleDebug
 
-      - name: Upload APK artifact
+      - name: Install, launch, and capture evidence on Android Emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: |
+            set -euo pipefail
+            mkdir -p test-results
+            APK="$GITHUB_WORKSPACE/android/app/build/outputs/apk/debug/app-debug.apk"
+            adb install -r "$APK"
+            adb logcat -c
+            adb shell monkey -p "$APP_ID" -c android.intent.category.LAUNCHER 1
+            sleep 30
+            adb shell pidof "$APP_ID" > test-results/app-pid.txt
+            adb shell dumpsys activity activities > test-results/activities.txt
+            adb shell uiautomator dump /sdcard/app-window.xml >/dev/null
+            adb pull /sdcard/app-window.xml test-results/window.xml >/dev/null
+            adb shell screencap -p /sdcard/app-startup.png
+            adb pull /sdcard/app-startup.png test-results/startup.png >/dev/null
+            adb logcat -d -v threadtime > test-results/logcat.txt
+            grep -q "$APP_ID" test-results/activities.txt
+            if grep -E "FATAL EXCEPTION|ANR in |Fatal signal" test-results/logcat.txt; then
+              echo "Crash or ANR pattern found in logcat"
+              exit 1
+            fi
+            echo "Install/launch smoke test passed on Android Emulator. This is emulator evidence only, not physical-device verification." | tee test-results/result.txt
+
+      - name: Upload emulator evidence
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: framecheck-android-apk
+          name: android-emulator-evidence-${{ github.run_id }}
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Upload installable debug APK
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-debug-apk-${{ github.run_id }}
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14

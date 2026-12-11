@@ -1,9 +1,47 @@
-# FrameCheck — ToDo
+# Emulator- — Implementation Roadmap
 
-- [ ] **Galaxy-class device and renderer identity** — Detect and display the phone’s device and graphics details; show manufacturer/model/model identifier and available graphics renderer/version strings, and leave unavailable values explicitly unknown rather than labeling a different device Galaxy S24.
-- [ ] **Repeatable GPU/rendering workload** — Run repeatable GPU and rendering scenes to assess visual performance; expose a deterministic, timed fill/geometry workload and report values measured during the device run, not fabricated examples.
-- [ ] **Animation smoothness workload** — Test animation smoothness under repeatable workloads; exercise the selected on-device rendering/animation stages, capture frame intervals, and summarize average FPS, frame-time percentiles, and slow-frame share.
-- [ ] **Interactive 3D avatar scene** — Run an interactive 3D scene test; rotate or otherwise interact with a lit 3D scene containing the fictional photorealistic avatar visual target and report measured frames while it renders.
-- [ ] **Per-stage measured performance** — Show measured frame-performance results for each test; identify each measured stage, duration, collected sample count, FPS and frame-time/jank figures, and visibly distinguish missing/native-only metrics from Web Preview values.
-- [ ] **Run summary and device conditions** — Present a clear summary of each test run; show status, handset/renderer identity when available, stage outcomes, run timestamp/duration, and a brief reminder that temperature, refresh-rate and power conditions affect comparisons.
-- [ ] **App launch identity and diagnostics** — Apply the Thermal Glass design and a distinct Android launcher identity while keeping the Expo starter stack; pass project TypeScript diagnostics, targeted metric tests, and any applicable build/config checks. Clearly disclose that the first version tests FrameCheck's own workload and is not a generic cross-app emulator/controller.
+Statuses describe only work present in the repository. A CI build passing is not evidence of full runtime QA; emulator evidence is not physical-device verification.
+
+## Milestone 1 — Build and emulator evidence
+
+- [x] GitHub Actions workflow builds the Android debug APK.
+- [x] TypeScript checks, unit tests, and lint run before APK generation.
+- [x] Workflow targets an Android Emulator with x86_64 APK support.
+- [x] Emulator job installs/launches the APK, waits for process/foreground state, and scans logcat for basic crash/ANR patterns.
+- [x] CI uploads APK and evidence artifacts with run-specific names.
+- [ ] Verify the emulator workflow itself completes successfully after this workflow revision; do not mark it done until GitHub reports success and evidence artifacts exist.
+
+## Milestone 2 — Operator and discovery surfaces
+
+- [x] Mobile Platform screen reads the latest public GitHub Actions run and links to source/run.
+- [x] Read-only REST endpoint exposes capability states.
+- [x] Read-only REST endpoint exposes latest public workflow-run metadata.
+- [x] Public documentation distinguishes implemented, partial, and missing features.
+- [ ] Operator screen for detailed build history, per-step logs, artifact listing, and evidence preview.
+
+## Milestone 3 — Authenticated external-agent control
+
+- [ ] Scoped agent identities and revocable credentials with hashed-at-rest token storage.
+- [ ] REST API to dispatch authorized build/test workflows, inspect status, and retrieve evidence.
+- [ ] Persistent job/task records and event/webhook lifecycle updates.
+- [ ] Rate limiting, audit log, branch allowlist, bounded artifact access, and request validation.
+- [ ] Documented API schema, examples, and an external agent integration guide.
+
+## Milestone 4 — MCP and interactive QA
+
+- [ ] Authenticated MCP transport and capability/tool discovery.
+- [ ] MCP tools for authorized builds, run status, logs, screenshots, and artifacts.
+- [ ] UI Automator/Espresso or Appium flows for navigation and interaction, beyond install/start smoke checks.
+- [ ] Capture and review screenshots, accessibility hierarchy, crash traces, and ANRs for every test run.
+- [ ] Regression comparison across source commits and test artifacts.
+
+## Milestone 5 — Release and physical-device validation
+
+- [ ] Signed release APK/AAB pipeline with signing secrets isolated from source and public logs.
+- [ ] Human approval gate before public release publication.
+- [ ] Optional authorized physical-device bridge for ADB and handset-specific results.
+- [ ] Explicit evidence labels for emulator-only and actual physical-device results.
+
+## Preserved sample app
+
+The existing FrameCheck workload remains as the sample target application. It is not itself an emulator or a cross-app controller. Keep that distinction in UI and reports.

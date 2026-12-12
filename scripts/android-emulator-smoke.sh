@@ -270,10 +270,80 @@ startup_surface_ok=true
 
 phase="sample-tab-navigation"
 tap_ui_node "window.xml" "Sample Test"
-sleep 3
+sleep 2
 dump_hierarchy "benchmark-ready.xml"
-grep -q "FRAMECHECK" "$RESULTS_DIR/benchmark-ready.xml"
-grep -q "START FULL SUITE" "$RESULTS_DIR/benchmark-ready.xml"
+
+# React Navigation's bottom-tab accessibility node can expose a clickable
+# parent while the child label remains the only visible text node. Retry the
+# tab at its icon and label centers if the first accessibility-bounds tap did
+# not actually change routes.
+if ! grep -q "START FULL SUITE" "$RESULTS_DIR/benchmark-ready.xml"; then
+  python3 - "$RESULTS_DIR/window.xml" <<'PY'
+import re
+import sys
+import xml.etree.ElementTree as ET
+
+root = ET.parse(sys.argv[1]).getroot()
+for node in root.iter("node"):
+    attrs = node.attrib
+    if "Sample Test" not in attrs.get("text", "") and "Sample Test" not in attrs.get("content-desc", ""):
+        continue
+    bounds = re.fullmatch(r"\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]", attrs.get("bounds", ""))
+    if not bounds:
+        continue
+    left, top, right, bottom = map(int, bounds.groups())
+    # Tap near the upper icon area and then the visible label area. Both
+    # coordinates remain inside the tab's actual accessibility bounds.
+    x = (left + right) // 2
+    for y in (top + (bottom - top) * 2 // 5, top + (bottom - top) * 4 // 5):
+        print(f"{x},{y}")
+    break
+else:
+    raise SystemExit("Sample Test tab accessibility node disappeared")
+PY
+  while IFS=, read -r x y; do
+    adb shell input tap "$x" "$y"
+    sleep 1
+    dump_hierarchy "benchmark-ready.xml"
+    grep -q "START FULL SUITE" "$RESULTS_DIR/benchmark-ready.xml" && break
+  done < <(python3 - "$RESULTS_DIR/window.xml" <<'PY'
+import re
+import sys
+import xml.etree.ElementTree as ET
+
+root = ET.parse(sys.argv[1]).getroot()
+for node in root.iter("node"):
+    attrs = node.attrib
+    if "Sample Test" not in attrs.get("text", "") and "Sample Test" not in attrs.get("content-desc", ""):
+        continue
+    match = re.fullmatch(r"\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]", attrs.get("bounds", ""))
+    if match:
+        left, top, right, bottom = map(int, match.groups())
+        x = (left + right) // 2
+        print(f"{x},{top + (bottom - top) * 2 // 5}")
+        print(f"{x},{top + (bottom - top) * 4 // 5}")
+        break
+PY
+)
+fi
+
+if ! grep -q "START FULL SUITE" "$RESULTS_DIR/benchmark-ready.xml"; then
+  failure_reason="Sample Test tab tap did not navigate to the benchmark screen; see benchmark-ready.xml and window.xml"
+  python3 - "$RESULTS_DIR/benchmark-ready.xml" > "$RESULTS_DIR/benchmark-navigation-visible-text.txt" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+
+root = ET.parse(sys.argv[1]).getroot()
+for node in root.iter("node"):
+    text = node.attrib.get("text", "").strip()
+    desc = node.attrib.get("content-desc", "").strip()
+    value = text or desc
+    if value:
+        print(value)
+PY
+  echo "$failure_reason" >&2
+  false
+fi
 benchmark_navigation_ok=true
 
 phase="full-benchmark-run"

@@ -45,3 +45,14 @@ The FrameCheck profile retains the requested Galaxy S24 reference: 6.2-inch 1080
 3. Add durable queue/worker semantics, cancellation, webhooks, audit history, agent coordination, registration and revocation.
 4. Implement isolated workspaces and signed APK/AAB release generation with enforced human approval and publication policy.
 5. Add an authorized physical-device bridge and verify the target Galaxy S24 on actual hardware.
+
+
+## Emulator navigation failure investigation (2026-12-13)
+
+- **REAL + VERIFIED:** Hosted run [49031995317](https://github.com/greentube83-jpg/Emulator-/actions/runs/49031995317) built an APK, booted Android API 35 (`sdk_gphone64_x86_64`), installed the APK, kept the app process alive after 30 seconds, found its activity, and captured a valid startup screenshot and UI hierarchy.
+- **PARTIAL:** The retained report identifies the failure phase as `sample-tab-navigation`. The post-tap hierarchy still shows the Platform tab selected and the Sample Test tab unselected. The benchmark screen's required `START FULL SUITE` control is therefore absent. This is an actual UI-navigation test failure, not an emulator boot failure.
+- The evidence artifact is `android-emulator-evidence-49031995317` (artifact ID `16642605424`). Its `report.json` records source commit `38b90d541a022fd42aec5814ac43f2a21d0e1f86`, API 35, and the exact failing phase. The screenshot confirms the app's Platform screen rendered.
+- The separate earlier run [49020967289](https://github.com/greentube83-jpg/Emulator-/actions/runs/49020967289) failed before build because `setup-node` tried to initialise pnpm caching before pnpm was on PATH. The current workflow has `package-manager-cache: false` before `corepack enable`; that bootstrap defect is addressed in the workflow definition.
+- **UNVERIFIED:** The cause of the tab not changing has not yet been isolated to the app's navigation implementation versus coordinate-based automation. The smoke script has been hardened to retry at the Sample Test tab's icon and label centers and retain visible UI text on failure. This is a test-harness improvement, not proof that navigation is fixed.
+- Latest script commit: `aef9ad429a50e15921443c4b00b34ef023a3de71`. No new branch was created.
+- Next gate: rerun the main workflow and inspect the new artifact. A successful tab switch must be followed by all three measured benchmark stages and a saved-report reload after force-stop/relaunch. Physical Galaxy S24 testing remains separate.

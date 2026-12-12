@@ -24,6 +24,7 @@ Only the specification's allowed status labels are used below.
 - [Run 9](https://github.com/greentube83-jpg/Emulator-/actions/runs/48896133719), commit `cb251c3`: debug APK build succeeded, but the emulator smoke-test step failed with `Timeout waiting for emulator to boot`; the run returned zero artifacts.
 - [Run 11](https://github.com/greentube83-jpg/Emulator-/actions/runs/48932166924), commit `12eef67`: it was still in progress at the 2026-12-12 04:50 UTC status check; no outcome is inferred here.
 - [Run 12](https://github.com/greentube83-jpg/Emulator-/actions/runs/48933045613), commit `dfd16cf`: pending at the 2026-12-12 04:51 UTC status check. Commit `dfd16cf` adds the upstream-documented KVM udev setup and preserves the already-running run 11; it has not yet been shown to solve the boot failure. A later push may supersede this queued run; check the live Actions page for the current run. Only a passing exact-commit run with install/launch and evidence artifacts can establish that.
+- [Run 13](https://github.com/greentube83-jpg/Emulator-/actions/runs/48933203223), commit `ccd34ab`: pending at the 2026-12-12 04:53 UTC status check. A subsequent main-branch push may supersede this queued run; the live Actions page linked below is the current source of truth.
 
 ## References and handover
 

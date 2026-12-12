@@ -34,7 +34,7 @@ describe("platform capability discovery", () => {
     expect(capabilities["rest-agent-artifact-metadata"].status).toBe(
       "conditional",
     );
-    expect(capabilities["mcp-server"].status).toBe("not-implemented");
+    expect(capabilities["mcp-server"].status).toBe("partial");
     expect(capabilities["persistent-agent-jobs"].status).toBe("partial");
   });
 });

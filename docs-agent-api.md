@@ -1,6 +1,6 @@
 # Agent REST API (conditional integration)
 
-This API exposes authenticated build dispatch/status operations through GitHub Actions. It is not the full autonomous platform: jobs execute the repository-configurable Gradle workflow only; runtime installation/UI testing, source repair, MCP, artifact-byte downloads, webhooks, and platform-owned durable jobs are not implemented.
+This API exposes authenticated build dispatch/status operations through GitHub Actions. It is not the full autonomous platform: jobs execute the repository-configurable Gradle workflow only; runtime installation/UI testing, source repair, artifact-byte downloads, webhooks, and platform-owned durable jobs are not implemented. A partial MCP endpoint exposes only capability discovery and latest-build status.
 
 ## Required server-side configuration
 
@@ -21,6 +21,11 @@ All protected calls use `Authorization: Bearer <agent-token>` and JSON. Authenti
 - `POST /api/platform/v1/builds` — requires `build:dispatch`. Body: `{ "repository": "owner/repository", "ref": "main", "gradleTasks": "test lint assembleDebug" }`. The repository must be in the server-side allowlist. A successful response is HTTP 202 with a generated `requestId`; this means GitHub accepted a workflow dispatch, **not** that a build passed.
 - `GET /api/platform/v1/builds/{requestId}` — requires `build:read`. Resolves the exact GitHub Actions run using its configured run name and returns the actual run status, result, source commit, and URL. A not-yet-visible run returns 404 with an explicit state rather than a fabricated queued status.
 - `GET /api/platform/v1/builds/{requestId}/artifacts` — requires `artifacts:read`. Returns real artifact metadata from GitHub. It does not proxy artifact bytes; callers need authorized GitHub access to download.
+- `POST /api/platform/v1/mcp` — stateless Streamable HTTP MCP. Requires a configured bearer credential; `platform_capabilities` is exposed to authenticated agents, and `platform_latest_build` is exposed only to agents with `build:read`. No write or artifact-download tools are registered yet. The endpoint currently implements POST-only JSON-RPC; it does not establish resumable sessions or server-initiated events.
+
+Example MCP `initialize`/`tools/list` calls use the official MCP SDK transport. Configure the MCP client URL as `$PLATFORM_URL/api/platform/v1/mcp` and set the same bearer token as an HTTP Authorization header. The server responds using stateless Streamable HTTP JSON-RPC. Use capability discovery before choosing tools; unavailable tools are not advertised to the agent.
+
+The endpoint uses the official [TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) Node Streamable HTTP transport inside the Express route; the repository's protocol integration test uses the official SDK client. The currently implemented tool set is intentionally read-only. See the SDK's [Express middleware documentation](https://github.com/modelcontextprotocol/typescript-sdk/blob/main/packages/middleware/express/README.md) for the documented transport pattern.
 
 Example dispatch:
 

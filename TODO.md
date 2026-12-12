@@ -31,8 +31,8 @@ Statuses describe only work present in the repository. A CI build passing is not
 
 ## Milestone 4 — MCP and interactive QA
 
-- [ ] Authenticated MCP transport and capability/tool discovery.
-- [ ] MCP tools for authorized builds, run status, logs, screenshots, and artifacts.
+- [x] Authenticated stateless MCP transport with capability discovery and scope-filtered tool listing.
+- [ ] MCP write tools for build dispatch plus status/artifact metadata; tools for logs, screenshots, downloads and runtime controls remain missing.
 - [ ] UI Automator/Espresso or Appium flows for navigation and interaction, beyond install/start smoke checks.
 - [ ] Capture and review screenshots, accessibility hierarchy, crash traces, and ANRs for every test run.
 - [ ] Regression comparison across source commits and test artifacts.

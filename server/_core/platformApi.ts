@@ -48,8 +48,9 @@ export const PLATFORM_CAPABILITIES = {
     },
     {
       id: "mcp-server",
-      status: "not-implemented",
-      description: "No MCP transport or tool endpoint is registered.",
+      status: "partial",
+      description:
+        "Authenticated stateless Streamable HTTP MCP exposes capability discovery and, for build:read agents, latest-build status. Build dispatch, artifact download, logs, and runtime interaction are not MCP tools yet.",
     },
     {
       id: "persistent-agent-jobs",

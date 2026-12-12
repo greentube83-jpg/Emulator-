@@ -1,4 +1,4 @@
-name: Android Build and Emulator Smoke Test
+name: Android Build and FrameCheck Emulator Test
 
 on:
   workflow_dispatch:
@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   build-and-emulator-smoke:
-    name: Build APK and run Android Emulator smoke test
+    name: Build APK and run FrameCheck emulator workflow
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -82,20 +82,21 @@ jobs:
               "status": "BLOCKED",
               "testOutcome": "NOT_STARTED",
               "phase": "emulator_boot",
-              "testKind": "install-launch-smoke-only",
+              "testKind": "framecheck-benchmark-navigation-and-restart-smoke",
+              "scope": "planned FrameCheck Sample Test navigation, three-stage graphics benchmark, saved-report restart check, and retained emulator evidence; NOT_STARTED until the emulator script executes",
               "capturedAt": datetime.now(timezone.utc).isoformat(),
               "runId": os.environ.get("GITHUB_RUN_ID"),
               "runAttempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
               "sourceCommit": os.environ.get("GITHUB_SHA"),
-              "reason": "The emulator smoke script has not run. If the workflow fails before the script starts, inspect the emulator action logs; this is not an application pass or failure result.",
-              "limitations": ["Startup smoke only; not comprehensive functional QA.", "Emulator-only; not physical Galaxy S24 verification."],
+              "reason": "The emulator test script has not run. If the workflow fails before the script starts, inspect the emulator action logs; this is not an application test result.",
+              "limitations": ["This non-success starter report contains no application test result.", "FrameCheck sample workflow only; not generic Android QA or physical Galaxy S24 verification."],
           }
           with open("test-results/report.json", "w", encoding="utf-8") as stream:
               json.dump(report, stream, indent=2)
               stream.write("\n")
           PY
 
-      - name: Install, launch, and capture evidence on Android Emulator
+      - name: Install, launch, exercise benchmark, and capture evidence on Android Emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35

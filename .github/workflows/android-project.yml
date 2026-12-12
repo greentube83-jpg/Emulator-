@@ -153,11 +153,37 @@ jobs:
           path: |
             artifacts/**
             evidence/**
+            external-emulator-results/**
           if-no-files-found: warn
           retention-days: 30
 
-      - name: Reject unsupported emulator smoke request explicitly
+      - name: Enable KVM for generic Android Emulator smoke
         if: ${{ inputs.emulator_smoke }}
         run: |
-          echo 'Generic APK installation is intentionally not attempted: application ID and launcher activity discovery vary by project and APK splits require bundletool. Use the repository-specific instrumentation workflow until the agent test adapter is configured.'
-          echo 'Build/test tasks and APK/AAB outputs are collected; runtime UI automation is not claimed.'
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Install and launch produced APK on Android Emulator
+        if: ${{ inputs.emulator_smoke }}
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          cores: 4
+          ram-size: 4096M
+          emulator-boot-timeout: 1200
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save -camera-back none
+          script: bash scripts/android-apk-smoke.sh
+
+      - name: Upload generic emulator evidence
+        if: always() && inputs.emulator_smoke
+        uses: actions/upload-artifact@v4
+        with:
+          name: external-android-emulator-${{ github.run_id }}
+          path: external-emulator-results/**
+          if-no-files-found: warn
+          retention-days: 30

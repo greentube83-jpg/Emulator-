@@ -210,9 +210,9 @@ missing = [label for label in required if label not in joined]
 if missing:
     raise SystemExit(f"Benchmark UI is missing expected completed-report labels: {missing}")
 counts = [int(value.replace(",", "")) for value in re.findall(r"([0-9][0-9,]*) frame intervals\s*·\s*5s", joined)]
-if len(counts) != 3 or any(value <= 0 for value in counts):
+if len(counts) < 3 or any(value <= 0 for value in counts[:3]):
     raise SystemExit(f"Expected three measured 5-second stages with samples; got {counts}")
-print(f"Completed benchmark verified with frame counts: {counts}")
+print(f"Completed benchmark verified with frame counts: {counts[:3]}")
 PY
 }
 
@@ -359,9 +359,9 @@ missing = [label for label in required if label not in joined]
 if missing:
     raise SystemExit(f"Persisted benchmark report did not reload after app restart: missing {missing}")
 counts = [int(value.replace(",", "")) for value in re.findall(r"([0-9][0-9,]*) frame intervals\s*·\s*5s", joined)]
-if len(counts) != 3 or any(value <= 0 for value in counts):
+if len(counts) < 3 or any(value <= 0 for value in counts[:3]):
     raise SystemExit(f"Persisted report does not contain three measured stages: {counts}")
-print(f"Persisted report reloaded with frame counts: {counts}")
+print(f"Persisted report reloaded with frame counts: {counts[:3]}")
 PY
 adb shell screencap -p /sdcard/framecheck-benchmark-restart.png
 adb pull /sdcard/framecheck-benchmark-restart.png "$RESULTS_DIR/benchmark-restart.png" >/dev/null

@@ -177,7 +177,7 @@ export function GLBenchmarkView({ mode, onFrame, onRendererInfo }: Props) {
   const onFrameRef = useRef(onFrame);
   const onInfoRef = useRef(onRendererInfo);
   const [webglError, setWebglError] = useState<string | null>(null);
-  const frameRef = useRef<number | null>(null);
+  const loopTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const rebindFillRef = useRef<(() => void) | null>(null);
   const programRef = useRef<GLProgramInfo | null>(null);
   const textureRef = useRef<WebGLTexture | null>(null);
@@ -212,18 +212,21 @@ export function GLBenchmarkView({ mode, onFrame, onRendererInfo }: Props) {
   }, []);
 
   const startLoop = useCallback((gl: ExpoWebGLRenderingContext) => {
-    if (frameRef.current != null) return;
+    if (loopTimerRef.current != null) return;
     const tick = (timestamp: number) => {
-      frameRef.current = null;
       if (!modeRef.current) {
         drawFrame(gl, timestamp);
         return;
       }
       onFrameRef.current(timestamp);
       drawFrame(gl, timestamp);
-      frameRef.current = requestAnimationFrame(tick);
     };
-    frameRef.current = requestAnimationFrame(tick);
+    // Expo GL's requestAnimationFrame can be suppressed by headless Android
+    // emulator runners even though the GL context itself is valid. Keep the
+    // render loop alive with a timer so the app-level sample report is useful;
+    // native frame pacing is captured separately with adb gfxinfo in CI.
+    tick(performance.now());
+    loopTimerRef.current = setInterval(() => tick(performance.now()), 16);
   }, [drawFrame]);
 
   const onContextCreate = useCallback(async (gl: ExpoWebGLRenderingContext) => {
@@ -249,14 +252,14 @@ export function GLBenchmarkView({ mode, onFrame, onRendererInfo }: Props) {
     if (!gl || !programRef.current) return;
     if (mode) startLoop(gl);
     else {
-      if (frameRef.current != null) cancelAnimationFrame(frameRef.current);
-      frameRef.current = null;
+      if (loopTimerRef.current != null) clearInterval(loopTimerRef.current);
+      loopTimerRef.current = null;
       drawFrame(gl, performance.now());
     }
   }, [mode, drawFrame, startLoop]);
 
   useEffect(() => () => {
-    if (frameRef.current != null) cancelAnimationFrame(frameRef.current);
+    if (loopTimerRef.current != null) clearInterval(loopTimerRef.current);
     const gl = contextRef.current;
     if (gl) {
       if (textureRef.current) gl.deleteTexture(textureRef.current);

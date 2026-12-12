@@ -202,8 +202,6 @@ root = ET.parse(sys.argv[1]).getroot()
 texts = [node.attrib.get("text", "") for node in root.iter("node")]
 joined = "\n".join(texts)
 required = [
-    "RUN COMPLETE",
-    "SAVED LOCALLY",
     "GPU / render load",
     "Animation smoothness",
     "3D avatar scene",
@@ -323,6 +321,11 @@ benchmark_navigation_ok=true
 phase="full-benchmark-run"
 tap_ui_node "benchmark-start.xml" "START FULL SUITE"
 sleep 20
+dump_hierarchy "benchmark-complete-top.xml"
+grep -q "RUN COMPLETE" "$RESULTS_DIR/benchmark-complete-top.xml"
+grep -q "SAVED LOCALLY" "$RESULTS_DIR/benchmark-complete-top.xml"
+adb shell input swipe 540 1580 540 600 500
+sleep 2
 dump_hierarchy "benchmark-complete.xml"
 adb shell screencap -p /sdcard/framecheck-benchmark-complete.png
 adb pull /sdcard/framecheck-benchmark-complete.png "$RESULTS_DIR/benchmark-complete.png" >/dev/null
@@ -338,6 +341,8 @@ sleep 4
 dump_hierarchy "post-restart-window.xml"
 tap_ui_node "post-restart-window.xml" "Sample Test"
 sleep 4
+dump_hierarchy "benchmark-restart-top.xml"
+grep -q "LAST REPORT" "$RESULTS_DIR/benchmark-restart-top.xml"
 adb shell input swipe 540 1580 540 620 500
 sleep 2
 dump_hierarchy "benchmark-restart.xml"
@@ -349,7 +354,7 @@ import xml.etree.ElementTree as ET
 root = ET.parse(sys.argv[1]).getroot()
 texts = [node.attrib.get("text", "") for node in root.iter("node")]
 joined = "\n".join(texts)
-required = ["LAST REPORT", "GPU / render load", "Animation smoothness", "3D avatar scene"]
+required = ["GPU / render load", "Animation smoothness", "3D avatar scene"]
 missing = [label for label in required if label not in joined]
 if missing:
     raise SystemExit(f"Persisted benchmark report did not reload after app restart: missing {missing}")

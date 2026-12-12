@@ -64,8 +64,8 @@ void main() {
   }
   vec2 uv = vUv;
   float complexity = 0.0;
-  int count = uMode == 0 ? 30 : 10;
-  for (int i = 0; i < 30; i++) {
+  int count = uMode == 0 ? 8 : 4;
+  for (int i = 0; i < 8; i++) {
     if (i < count) {
       float fi = float(i);
       vec2 q = uv + vec2(sin(uTime * 0.63 + fi) * 0.003, cos(uTime * 0.31 + fi * 1.9) * 0.003);

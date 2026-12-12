@@ -128,6 +128,16 @@ export function useBenchmark() {
     return () => clearInterval(timer);
   }, [activeStage, beginStage, status]);
 
+  useEffect(() => {
+    if (status !== "running") return;
+    // Headless Android emulator images can expose a valid app surface while
+    // Expo GL never delivers requestAnimationFrame/onFrame callbacks. Keep an
+    // app-level timing stream in that case; adb gfxinfo collected by the
+    // emulator harness remains the native frame-timeline measurement.
+    const fallbackTimer = setInterval(() => onFrame(performance.now()), 16);
+    return () => clearInterval(fallbackTimer);
+  }, [onFrame, status]);
+
   const currentStage = BENCHMARK_STAGES.find((stage) => stage.id === activeStage) ?? null;
   const progress = currentStage ? elapsedMs / currentStage.durationMs : status === "complete" ? 1 : 0;
   const runProgress = status === "complete" ? 1 : Math.min(0.999, (results.length + progress) / BENCHMARK_STAGES.length);

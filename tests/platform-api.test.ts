@@ -1,6 +1,7 @@
+import { createHash, randomBytes } from "node:crypto";
 import express from "express";
 import { createServer, type Server } from "node:http";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
   PLATFORM_CAPABILITIES,
@@ -118,5 +119,110 @@ describe("agent build request validation", () => {
         gradleTasks: "test",
       }),
     ).toBeNull();
+  });
+});
+
+describe("authorized artifact download", () => {
+  it("redirects only to a verified build artifact's short-lived HTTPS URL", async () => {
+    const agentToken = randomBytes(32).toString("hex");
+    const agentTokenHash = createHash("sha256")
+      .update(agentToken)
+      .digest("hex");
+    const priorRegistry = process.env.PLATFORM_AGENT_TOKENS_JSON;
+    const priorGitHubToken = process.env.PLATFORM_GITHUB_ACTIONS_TOKEN;
+    process.env.PLATFORM_AGENT_TOKENS_JSON = JSON.stringify({
+      [agentTokenHash]: {
+        agentId: "artifact-download-test",
+        scopes: ["artifacts:read"],
+      },
+    });
+    process.env.PLATFORM_GITHUB_ACTIONS_TOKEN = "server-only-github-token";
+
+    const originalFetch = globalThis.fetch;
+    const requestId = "8eb7054e-f927-43b9-a722-37cc5d712b12";
+    const signedArchiveUrl =
+      "https://artifact-storage.example.net/download?signature=short-lived";
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    vi.stubGlobal(
+      "fetch",
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (!url.startsWith("https://api.github.com/"))
+          return originalFetch(input, init);
+        calls.push({ url, init });
+        if (url.includes("/actions/workflows/android-project.yml/runs"))
+          return new Response(
+            JSON.stringify({
+              workflow_runs: [
+                {
+                  id: 123456,
+                  html_url:
+                    "https://github.com/greentube83-jpg/Emulator-/actions/runs/123456",
+                  status: "completed",
+                  conclusion: "success",
+                  head_sha: "deadbeef",
+                  created_at: "2026-12-12T05:07:00Z",
+                  event: "workflow_dispatch",
+                  display_title: `agent-build-${requestId}`,
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        if (url.endsWith("/actions/runs/123456/artifacts"))
+          return new Response(
+            JSON.stringify({
+              artifacts: [
+                {
+                  id: 99,
+                  name: "debug-apk",
+                  size_in_bytes: 2048,
+                  expired: false,
+                  created_at: "2026-12-12T05:08:00Z",
+                  archive_download_url:
+                    "https://api.github.com/repos/greentube83-jpg/Emulator-/actions/artifacts/99/zip",
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        if (url.endsWith("/actions/artifacts/99/zip"))
+          return new Response(null, {
+            status: 302,
+            headers: { Location: signedArchiveUrl },
+          });
+        throw new Error(`Unexpected GitHub API request: ${url}`);
+      },
+    );
+
+    try {
+      const response = await fetch(
+        `${baseUrl}/api/platform/v1/builds/${requestId}/artifacts/99/download`,
+        {
+          headers: { Authorization: `Bearer ${agentToken}` },
+          redirect: "manual",
+        },
+      );
+      expect(response.status).toBe(302);
+      expect(response.headers.get("location")).toBe(signedArchiveUrl);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+      expect(await response.text()).toBe("");
+      expect(calls).toHaveLength(3);
+      for (const call of calls) {
+        expect(new Headers(call.init?.headers).get("authorization")).toBe(
+          "Bearer server-only-github-token",
+        );
+      }
+      expect(calls[2]?.init?.redirect).toBe("manual");
+    } finally {
+      vi.unstubAllGlobals();
+      if (priorRegistry === undefined)
+        delete process.env.PLATFORM_AGENT_TOKENS_JSON;
+      else process.env.PLATFORM_AGENT_TOKENS_JSON = priorRegistry;
+      if (priorGitHubToken === undefined)
+        delete process.env.PLATFORM_GITHUB_ACTIONS_TOKEN;
+      else process.env.PLATFORM_GITHUB_ACTIONS_TOKEN = priorGitHubToken;
+    }
   });
 });

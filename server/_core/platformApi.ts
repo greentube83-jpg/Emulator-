@@ -15,7 +15,7 @@ export const PLATFORM_CAPABILITIES = {
       id: "android-ci-build",
       status: "PARTIAL",
       description:
-        "GitHub Actions builds the platform debug APK. The latest hosted emulator run failed to boot; see the workflow run for current evidence.",
+        "GitHub Actions builds the platform debug APK; consult the exact run for current build and emulator evidence.",
     },
     {
       id: "android-emulator-smoke-test",
@@ -44,13 +44,13 @@ export const PLATFORM_CAPABILITIES = {
       id: "rest-agent-artifact-metadata",
       status: "PARTIAL",
       description:
-        "Build artifact metadata lookup is available; downloading artifact contents through this API is not implemented.",
+        "Scoped artifact metadata and download-path lookup are implemented; the download endpoint validates run membership and redirects to a short-lived HTTPS GitHub archive URL. Live credentials are not configured here.",
     },
     {
       id: "mcp-server",
       status: "PARTIAL",
       description:
-        "Authenticated stateless Streamable HTTP MCP exposes capability discovery, scope-gated GitHub build dispatch, exact request status, and artifact metadata. Artifact-byte download, logs, runtime interaction, and durable MCP sessions are not implemented.",
+        "Authenticated stateless Streamable HTTP MCP exposes capability discovery, scope-gated GitHub build dispatch, exact request status, and artifact metadata with authorized REST download paths. MCP does not stream artifact bytes; logs, runtime interaction, and durable MCP sessions are not implemented.",
     },
     {
       id: "persistent-agent-jobs",
@@ -389,16 +389,119 @@ export async function getAgentBuildArtifacts(
             sizeBytes: size_in_bytes,
             expired,
             createdAt: created_at,
+            downloadPath: `/api/platform/v1/builds/${requestId}/artifacts/${id}/download`,
           }),
         ),
         download:
-          "Artifact byte proxy/download is not implemented; use the linked GitHub run with appropriately authorized GitHub access.",
+          "Follow a returned downloadPath with the same artifacts:read bearer token. The endpoint verifies run membership and redirects to GitHub's short-lived signed archive URL without storing or logging it.",
       },
     };
   } catch {
     return {
       status: 503,
       body: { error: "github_artifact_metadata_unavailable" },
+    };
+  }
+}
+
+export async function getAgentArtifactDownload(
+  requestId: string,
+  rawArtifactId: string,
+): Promise<PlatformApiResult> {
+  if (!/^[0-9a-f-]{36}$/i.test(requestId))
+    return { status: 400, body: { error: "invalid_request_id" } };
+  if (!/^[1-9][0-9]{0,15}$/.test(rawArtifactId))
+    return { status: 400, body: { error: "invalid_artifact_id" } };
+  const artifactId = Number(rawArtifactId);
+  if (!Number.isSafeInteger(artifactId))
+    return { status: 400, body: { error: "invalid_artifact_id" } };
+  const token = process.env.PLATFORM_GITHUB_ACTIONS_TOKEN;
+  if (!token)
+    return {
+      status: 503,
+      body: {
+        error: "agent_build_control_not_configured",
+        requiredConfiguration: "PLATFORM_GITHUB_ACTIONS_TOKEN",
+      },
+    };
+
+  try {
+    const lookup = await findAgentRun(requestId, token);
+    if (lookup.errorStatus)
+      return {
+        status: 502,
+        body: {
+          error: "github_status_unavailable",
+          upstreamStatus: lookup.errorStatus,
+        },
+      };
+    if (!lookup.run)
+      return {
+        status: 404,
+        body: { error: "build_run_not_found", requestId },
+      };
+
+    const listed = await githubJson<ArtifactPayload>(
+      `/repos/${PLATFORM_REPOSITORY}/actions/runs/${lookup.run.id}/artifacts`,
+      token,
+    );
+    if (!listed.ok)
+      return {
+        status: 502,
+        body: {
+          error: "github_artifact_metadata_unavailable",
+          upstreamStatus: listed.status,
+        },
+      };
+    const artifact = listed.data?.artifacts?.find(
+      (candidate) => candidate.id === artifactId,
+    );
+    if (!artifact)
+      return { status: 404, body: { error: "artifact_not_found_for_build" } };
+    if (artifact.expired)
+      return { status: 410, body: { error: "artifact_expired" } };
+
+    const response = await fetch(
+      `${GITHUB_API}/repos/${PLATFORM_REPOSITORY}/actions/artifacts/${artifactId}/zip`,
+      {
+        headers: githubHeaders(token),
+        redirect: "manual",
+        signal: AbortSignal.timeout(12_000),
+      },
+    );
+    if (![301, 302, 303].includes(response.status))
+      return {
+        status: response.status === 404 ? 404 : 502,
+        body: {
+          error: "github_artifact_download_unavailable",
+          upstreamStatus: response.status,
+        },
+      };
+    const location = response.headers.get("location");
+    if (!location)
+      return {
+        status: 502,
+        body: { error: "github_artifact_redirect_missing" },
+      };
+    let target: URL;
+    try {
+      target = new URL(location);
+    } catch {
+      return {
+        status: 502,
+        body: { error: "github_artifact_redirect_invalid" },
+      };
+    }
+    if (target.protocol !== "https:")
+      return {
+        status: 502,
+        body: { error: "github_artifact_redirect_invalid" },
+      };
+    return { status: 302, body: { location: target.toString() } };
+  } catch {
+    return {
+      status: 503,
+      body: { error: "github_artifact_download_unavailable" },
     };
   }
 }
@@ -468,6 +571,25 @@ export function registerPlatformApi(app: Express) {
     requireAgentScope("artifacts:read"),
     async (req, res) => {
       const result = await getAgentBuildArtifacts(req.params.requestId);
+      res.status(result.status).json(result.body);
+    },
+  );
+
+  app.get(
+    "/api/platform/v1/builds/:requestId/artifacts/:artifactId/download",
+    requireAgentScope("artifacts:read"),
+    async (req, res) => {
+      const result = await getAgentArtifactDownload(
+        req.params.requestId,
+        req.params.artifactId,
+      );
+      if (result.status === 302 && typeof result.body.location === "string") {
+        res.setHeader("Cache-Control", "no-store");
+        res.setHeader("Referrer-Policy", "no-referrer");
+        res.setHeader("Location", result.body.location);
+        res.status(302).end();
+        return;
+      }
       res.status(result.status).json(result.body);
     },
   );

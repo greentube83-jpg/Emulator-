@@ -163,7 +163,7 @@ export function registerPlatformMcp(app: Express) {
         "platform_build_artifacts",
         {
           description:
-            "Read artifact metadata for the exact build request. Artifact bytes are not proxied; returned metadata does not grant a GitHub download authorization.",
+            "Read artifact metadata for the exact build request, including an authenticated relative REST downloadPath. Call that path with the same artifacts:read bearer token; this MCP response does not stream artifact bytes.",
           inputSchema: z.object({ requestId: z.string().uuid() }),
         },
         async ({ requestId }) => {

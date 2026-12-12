@@ -292,10 +292,11 @@ describe("authenticated platform MCP endpoint", () => {
           sizeBytes: 4096,
           expired: false,
           createdAt: "2026-12-12T05:02:00Z",
+          downloadPath: `/api/platform/v1/builds/${requestId}/artifacts/99/download`,
         },
       ]);
       expect(artifactPayload.download).toContain(
-        "Artifact byte proxy/download is not implemented",
+        "Follow a returned downloadPath",
       );
 
       upstreamFailure = 503;

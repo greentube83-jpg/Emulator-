@@ -23,8 +23,8 @@ Statuses describe only work present in the repository. A CI build passing is not
 
 - [x] Static hashed bearer-token registry, constant-time digest matching, and per-token named scopes in API code.
 - [ ] Production agent registration/session database, credential lifecycle/revocation, audit logging, and rate limits.
-- [x] REST API code for allowlisted GitHub workflow dispatch, run status, and artifact metadata; requires server-side secrets and has not been end-to-end verified.
-- [ ] Authenticated artifact-byte download and evidence retrieval.
+- [x] REST API code for allowlisted GitHub workflow dispatch, exact run status, artifact metadata, and run-verified artifact download redirects; requires server-side secrets and has not been end-to-end verified.
+- [ ] Live verification of an authenticated artifact redirect and retained evidence retrieval.
 - [ ] Persistent job/task records and event/webhook lifecycle updates.
 - [ ] Rate limiting, audit log, branch allowlist, bounded artifact access, and request validation.
 - [x] API setup/contract/examples documented in `docs-agent-api.md` (contract remains limited to current endpoints).
@@ -32,7 +32,8 @@ Statuses describe only work present in the repository. A CI build passing is not
 ## Milestone 4 — MCP and interactive QA
 
 - [x] Authenticated stateless MCP transport with capability discovery and scope-filtered tool listing.
-- [ ] MCP write tools for build dispatch plus status/artifact metadata; tools for logs, screenshots, downloads and runtime controls remain missing.
+- [x] MCP tools for allowlisted build dispatch, exact/latest status, artifact metadata, and an `artifacts:read`-gated REST download path.
+- [ ] MCP tools for logs, screenshots, full evidence retrieval, interactive runtime controls, and durable job/session operations.
 - [ ] UI Automator/Espresso or Appium flows for navigation and interaction, beyond install/start smoke checks.
 - [ ] Capture and review screenshots, accessibility hierarchy, crash traces, and ANRs for every test run.
 - [ ] Regression comparison across source commits and test artifacts.
@@ -48,8 +49,9 @@ Statuses describe only work present in the repository. A CI build passing is not
 
 - Run 8 (`5db6161`) built the debug APK but failed because the hosted emulator timed out while booting; install/launch did not execute.
 - [Run 9](https://github.com/greentube83-jpg/Emulator-/actions/runs/48896133719) (`cb251c3`) adds a 20-minute emulator boot timeout and more CPU/RAM; GitHub's check annotation identifies `Timeout waiting for emulator to boot`, and the artifact API returned zero artifacts. Install/launch did not pass.
-- [Run 11](https://github.com/greentube83-jpg/Emulator-/actions/runs/48932166924) for commit `12eef676` was still in progress at the 2026-12-12 04:50 UTC check; no result is inferred.
-- [Run 12](https://github.com/greentube83-jpg/Emulator-/actions/runs/48933045613) for commit `dfd16cf` was pending at the 2026-12-12 04:51 UTC check. That pushed commit adds the upstream-documented KVM udev setup used by the [Android Emulator Runner](https://github.com/ReactiveCircus/android-emulator-runner/blob/main/README.md#usage--examples); later pushes may supersede this queued run, so use the live Actions page for current status. Success is not claimed until the emulator boots, installs/launches the APK, and uploads evidence.
+- [Run 11](https://github.com/greentube83-jpg/Emulator-/actions/runs/48932166924) for commit `12eef676` had successfully built the APK but remained in `Install, launch, and capture evidence on Android Emulator` at the 2026-12-12 05:06 UTC check; no runtime result is inferred.
+- Runs 12 and 13 were cancelled after later pushes superseded their queue slots. Their exact run links are recorded in `PROJECT_STATUS.md`; the explicit KVM udev setup from the later workflow commit remains in the workflow.
+- [Run 15](https://github.com/greentube83-jpg/Emulator-/actions/runs/48934393105) for commit `47f4f32` was pending at the 2026-12-12 05:06 UTC check. Later pushes may supersede this queued run; use the live Actions page for current status. Success is not claimed until the emulator boots, installs/launches the APK, and uploads evidence.
 - The generic external-project workflow's multiline Gradle-task YAML was corrected; targeted Prettier parsing passes, but its GitHub runtime behavior has not been independently exercised.
 
 ## Preserved sample app

@@ -55,6 +55,18 @@ jobs:
       - name: Generate Android native project
         run: CI=1 npx expo prebuild --platform android --no-install --non-interactive
 
+      - name: Make React Native Gradle plugin CI-compatible
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          settings = Path("node_modules/@react-native/gradle-plugin/settings.gradle.kts")
+          text = settings.read_text(encoding="utf-8")
+          resolver = 'plugins { id("org.gradle.toolchains.foojay-resolver-convention").version("1.0.0") }\n'
+          if resolver in text:
+              settings.write_text(text.replace(resolver, ""), encoding="utf-8")
+          PY
+
       - name: Prepare self-contained debug APK
         run: python3 scripts/prepare-android-smoke-build.py android/app/build.gradle
 

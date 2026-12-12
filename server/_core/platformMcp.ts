@@ -2,7 +2,11 @@ import type { Express, Request, Response } from "express";
 import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
-import { authenticateAgent, parseAgentRegistry } from "./platformAgentAuth";
+import {
+  authenticateAgent,
+  parseAgentRegistry,
+  platformAgentRateLimiter,
+} from "./platformAgentAuth";
 import {
   dispatchAgentBuild,
   getAgentBuildArtifacts,
@@ -74,6 +78,12 @@ function rejectUnauthenticated(req: Request, res: Response): boolean {
   const identity = authenticateAgent(req.header("authorization"), registry);
   if (!identity) {
     res.status(401).json({ error: "invalid_agent_credentials" });
+    return true;
+  }
+  const rate = platformAgentRateLimiter.consume(identity.agentId);
+  if (!rate.allowed) {
+    res.setHeader("Retry-After", String(rate.retryAfterSeconds));
+    res.status(429).json({ error: "agent_rate_limit_exceeded" });
     return true;
   }
   res.locals.agent = identity;

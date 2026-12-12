@@ -9,8 +9,9 @@ The API deliberately fails closed until all write-side configuration is supplied
 - `PLATFORM_AGENT_TOKENS_JSON`: JSON object keyed by lowercase SHA-256 hashes of agent bearer tokens. Each value is `{ "agentId": "name", "scopes": ["build:dispatch", "build:read", "artifacts:read"] }`. Tokens must be high-entropy random values (at least 32 characters). Generate one with `openssl rand -hex 32`; compute its hash with `printf %s "$TOKEN" | sha256sum`. Keep the raw token only in the agent's secret store. Revocation currently means removing the hash and restarting/redeploying the API; there is no registration UI or session database.
 - `PLATFORM_GITHUB_ACTIONS_TOKEN`: GitHub token for the platform repository, scoped to Actions workflow dispatch/read. Keep it out of logs and build environments.
 - `PLATFORM_ALLOWED_REPOSITORIES`: comma-separated `owner/repository` allowlist. Empty/missing means build dispatch is disabled. The dispatched workflow independently accepts public GitHub repositories only.
+- `PLATFORM_AGENT_REQUESTS_PER_MINUTE`: optional positive integer for an authenticated agent's fixed-window request budget; defaults to `120` if missing or invalid. REST and MCP share the same in-process limiter.
 
-Do not commit any of these values. Deployment should use a managed secret store and HTTPS. The registry is an environment-configured static credential list; it is not a complete production identity/session-management service and has no distributed rate limiting or audit-log sink yet.
+Do not commit any of these values. Deployment should use a managed secret store and HTTPS. The registry is an environment-configured static credential list; it is not a complete production identity/session-management service. The limiter is bounded and process-local: its counters reset on restart and are not coordinated across replicas. It runs after successful authentication, so unauthenticated traffic still needs edge/proxy rate limiting. No durable audit-log sink is implemented.
 
 ## Endpoints
 

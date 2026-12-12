@@ -8,6 +8,7 @@ import {
   parseDispatch,
   registerPlatformApi,
 } from "../server/_core/platformApi";
+import { platformAgentRateLimiter } from "../server/_core/platformAgentAuth";
 
 let server: Server;
 let baseUrl: string;
@@ -52,6 +53,7 @@ describe("platform capability discovery", () => {
     expect(capabilities["rest-capability-discovery"].status).toBe(
       "REAL + VERIFIED",
     );
+    expect(capabilities["agent-rate-limiting"].status).toBe("PARTIAL");
   });
 
   it("uses only the evidence labels allowed by the project specification", () => {
@@ -223,6 +225,39 @@ describe("authorized artifact download", () => {
       if (priorGitHubToken === undefined)
         delete process.env.PLATFORM_GITHUB_ACTIONS_TOKEN;
       else process.env.PLATFORM_GITHUB_ACTIONS_TOKEN = priorGitHubToken;
+    }
+  });
+
+  it("enforces the shared per-agent request limiter on REST routes", async () => {
+    const agentToken = randomBytes(32).toString("hex");
+    const agentTokenHash = createHash("sha256")
+      .update(agentToken)
+      .digest("hex");
+    const priorRegistry = process.env.PLATFORM_AGENT_TOKENS_JSON;
+    process.env.PLATFORM_AGENT_TOKENS_JSON = JSON.stringify({
+      [agentTokenHash]: {
+        agentId: "rest-rate-limit-test",
+        scopes: ["build:read"],
+      },
+    });
+    const limiter = vi
+      .spyOn(platformAgentRateLimiter, "consume")
+      .mockReturnValue({ allowed: false, retryAfterSeconds: 19 });
+    try {
+      const response = await fetch(
+        `${baseUrl}/api/platform/v1/builds/8eb7054e-f927-43b9-a722-37cc5d712b12`,
+        { headers: { Authorization: `Bearer ${agentToken}` } },
+      );
+      expect(response.status).toBe(429);
+      expect(response.headers.get("retry-after")).toBe("19");
+      expect(await response.json()).toEqual({
+        error: "agent_rate_limit_exceeded",
+      });
+    } finally {
+      limiter.mockRestore();
+      if (priorRegistry === undefined)
+        delete process.env.PLATFORM_AGENT_TOKENS_JSON;
+      else process.env.PLATFORM_AGENT_TOKENS_JSON = priorRegistry;
     }
   });
 });

@@ -5,6 +5,74 @@ export type AgentScope = "build:dispatch" | "build:read" | "artifacts:read";
 export type AgentIdentity = { agentId: string; scopes: AgentScope[] };
 type Registry = Map<string, AgentIdentity>;
 
+type RateBucket = { startedAt: number; count: number };
+
+export class FixedWindowAgentRateLimiter {
+  private readonly buckets = new Map<string, RateBucket>();
+
+  constructor(
+    private readonly limit: number,
+    private readonly windowMs = 60_000,
+    private readonly maxAgents = 10_000,
+  ) {
+    if (!Number.isSafeInteger(limit) || limit < 1)
+      throw new Error("rate limit must be a positive integer");
+    if (!Number.isSafeInteger(windowMs) || windowMs < 1)
+      throw new Error("rate-limit window must be a positive integer");
+    if (!Number.isSafeInteger(maxAgents) || maxAgents < 1)
+      throw new Error("rate-limit key bound must be a positive integer");
+  }
+
+  consume(
+    agentId: string,
+    now = Date.now(),
+  ): {
+    allowed: boolean;
+    retryAfterSeconds: number;
+  } {
+    const current = this.buckets.get(agentId);
+    if (
+      current &&
+      now >= current.startedAt &&
+      now - current.startedAt < this.windowMs
+    ) {
+      if (current.count >= this.limit)
+        return {
+          allowed: false,
+          retryAfterSeconds: Math.max(
+            1,
+            Math.ceil((current.startedAt + this.windowMs - now) / 1000),
+          ),
+        };
+      current.count += 1;
+      return { allowed: true, retryAfterSeconds: 0 };
+    }
+
+    if (!current && this.buckets.size >= this.maxAgents) {
+      for (const [key, bucket] of this.buckets) {
+        if (now < bucket.startedAt || now - bucket.startedAt >= this.windowMs)
+          this.buckets.delete(key);
+      }
+      if (this.buckets.size >= this.maxAgents)
+        return {
+          allowed: false,
+          retryAfterSeconds: Math.ceil(this.windowMs / 1000),
+        };
+    }
+    this.buckets.set(agentId, { startedAt: now, count: 1 });
+    return { allowed: true, retryAfterSeconds: 0 };
+  }
+}
+
+const configuredRateLimit = Number(
+  process.env.PLATFORM_AGENT_REQUESTS_PER_MINUTE ?? "120",
+);
+export const platformAgentRateLimiter = new FixedWindowAgentRateLimiter(
+  Number.isSafeInteger(configuredRateLimit) && configuredRateLimit > 0
+    ? configuredRateLimit
+    : 120,
+);
+
 const KNOWN_SCOPES = new Set<AgentScope>([
   "build:dispatch",
   "build:read",
@@ -85,6 +153,12 @@ export function requireAgentScope(scope: AgentScope) {
       res
         .status(403)
         .json({ error: "agent_scope_required", requiredScope: scope });
+      return;
+    }
+    const rate = platformAgentRateLimiter.consume(identity.agentId);
+    if (!rate.allowed) {
+      res.setHeader("Retry-After", String(rate.retryAfterSeconds));
+      res.status(429).json({ error: "agent_rate_limit_exceeded" });
       return;
     }
     res.locals.agent = identity;

@@ -6,6 +6,7 @@ import {
   Client,
   StreamableHTTPClientTransport,
 } from "@modelcontextprotocol/client";
+import { platformAgentRateLimiter } from "../server/_core/platformAgentAuth";
 import { registerPlatformMcp } from "../server/_core/platformMcp";
 
 const token = randomBytes(32).toString("hex");
@@ -71,6 +72,29 @@ describe("authenticated platform MCP endpoint", () => {
     expect(await response.json()).toEqual({
       error: "invalid_agent_credentials",
     });
+  });
+
+  it("enforces the shared per-agent request limiter on MCP", async () => {
+    const limiter = vi
+      .spyOn(platformAgentRateLimiter, "consume")
+      .mockReturnValue({ allowed: false, retryAfterSeconds: 17 });
+    try {
+      const response = await fetch(baseUrl, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", method: "tools/list", id: 2 }),
+      });
+      expect(response.status).toBe(429);
+      expect(response.headers.get("retry-after")).toBe("17");
+      expect(await response.json()).toEqual({
+        error: "agent_rate_limit_exceeded",
+      });
+    } finally {
+      limiter.mockRestore();
+    }
   });
 
   it("speaks Streamable HTTP and filters tools by token scope", async () => {

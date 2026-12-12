@@ -29,6 +29,12 @@ export const PLATFORM_CAPABILITIES = {
       description: "Public machine-readable capability discovery is available.",
     },
     {
+      id: "agent-rate-limiting",
+      status: "PARTIAL",
+      description:
+        "Authenticated REST and MCP calls share a bounded per-process fixed-window per-agent limiter. It does not protect unauthenticated traffic, persist across restarts, or coordinate limits across replicas.",
+    },
+    {
       id: "rest-agent-build-dispatch",
       status: "PARTIAL",
       description:

@@ -1,6 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { Express, Request, Response } from "express";
-import { requireAgentScope } from "./platformAgentAuth";
+import { requireAgentScope, type AgentIdentity } from "./platformAgentAuth";
+import {
+  createAgentBuildTask,
+  getAgentBuildTaskForAgent,
+  updateAgentBuildTask,
+  type AgentBuildTaskState,
+} from "./platformAgentBuildStore";
 
 const PLATFORM_REPOSITORY = "greentube83-jpg/Emulator-";
 const WORKFLOW_FILE = "android-apk.yml";
@@ -19,9 +25,9 @@ export const PLATFORM_CAPABILITIES = {
     },
     {
       id: "android-emulator-smoke-test",
-      status: "BLOCKED",
+      status: "PARTIAL",
       description:
-        "The last completed hosted emulator run timed out during boot before install/launch. Newer runs are in progress or queued; do not treat this capability as verified until a run completes installation and launch.",
+        "Run 19 booted the API 35 emulator, installed the self-contained APK, and retained a screenshot/UI hierarchy of the rendered FrameCheck interface with no detected startup error. This is startup smoke evidence only, not functional QA or physical-device verification.",
     },
     {
       id: "rest-capability-discovery",
@@ -62,7 +68,7 @@ export const PLATFORM_CAPABILITIES = {
       id: "persistent-agent-jobs",
       status: "PARTIAL",
       description:
-        "GitHub Actions retains the dispatched workflow execution; no platform-owned durable job database, cancellation, webhook, or coordination service exists.",
+        "MySQL-backed, agent-owned build request records persist dispatch inputs and lifecycle/run metadata. GitHub Actions remains the executor; durable queues/workers, cancellation, webhook delivery, and agent coordination are not implemented.",
     },
     {
       id: "interactive-runtime-testing",
@@ -204,8 +210,17 @@ async function findAgentRun(
   };
 }
 
+function taskStateFromRun(run: WorkflowRun): AgentBuildTaskState {
+  if (run.status !== "completed")
+    return run.status === "in_progress" ? "running" : "accepted";
+  if (run.conclusion === "success") return "completed";
+  if (run.conclusion === "cancelled") return "cancelled";
+  return "failed";
+}
+
 export async function dispatchAgentBuild(
   body: DispatchBody,
+  agentId: string,
 ): Promise<PlatformApiResult> {
   const token = process.env.PLATFORM_GITHUB_ACTIONS_TOKEN;
   if (!token)
@@ -243,6 +258,21 @@ export async function dispatchAgentBuild(
 
   const requestId = randomUUID();
   try {
+    await createAgentBuildTask({
+      requestId,
+      agentId,
+      repository: input.repository,
+      ref: input.ref,
+      gradleTasks: input.gradleTasks,
+    });
+  } catch {
+    return {
+      status: 503,
+      body: { error: "agent_task_store_unavailable" },
+    };
+  }
+
+  try {
     const response = await fetch(
       `${GITHUB_API}/repos/${PLATFORM_REPOSITORY}/actions/workflows/${GENERIC_WORKFLOW_FILE}/dispatches`,
       {
@@ -264,14 +294,21 @@ export async function dispatchAgentBuild(
         signal: AbortSignal.timeout(12_000),
       },
     );
-    if (response.status !== 204)
+    if (response.status !== 204) {
+      await updateAgentBuildTask(requestId, agentId, {
+        state: "failed",
+        failureReason: `GitHub workflow dispatch returned HTTP ${response.status}`,
+      });
       return {
         status: 502,
         body: {
           error: "github_workflow_dispatch_failed",
           upstreamStatus: response.status,
+          requestId,
         },
       };
+    }
+    await updateAgentBuildTask(requestId, agentId, { state: "accepted" });
     return {
       status: 202,
       body: {
@@ -283,18 +320,43 @@ export async function dispatchAgentBuild(
       },
     };
   } catch {
+    try {
+      await updateAgentBuildTask(requestId, agentId, {
+        state: "dispatch_unknown",
+        failureReason:
+          "Dispatch or durable state update failed; query this requestId before retrying",
+      });
+    } catch {
+      // The initial durable row remains available for later reconciliation.
+    }
     return {
       status: 503,
-      body: { error: "github_workflow_dispatch_unavailable" },
+      body: {
+        error: "github_workflow_dispatch_unavailable",
+        requestId,
+        state: "dispatch_unknown",
+      },
     };
   }
 }
 
 export async function getAgentBuildStatus(
   requestId: string,
+  agentId: string,
 ): Promise<PlatformApiResult> {
   if (!/^[0-9a-f-]{36}$/i.test(requestId))
     return { status: 400, body: { error: "invalid_request_id" } };
+  let task;
+  try {
+    task = await getAgentBuildTaskForAgent(requestId, agentId);
+  } catch {
+    return {
+      status: 503,
+      body: { error: "agent_task_store_unavailable" },
+    };
+  }
+  if (!task) return { status: 404, body: { error: "build_request_not_found" } };
+
   const token = process.env.PLATFORM_GITHUB_ACTIONS_TOKEN;
   if (!token)
     return {
@@ -317,16 +379,37 @@ export async function getAgentBuildStatus(
     const run = lookup.run;
     if (!run)
       return {
-        status: 404,
+        status: 202,
         body: {
-          error: "build_run_not_found_or_not_yet_visible",
           requestId,
+          state: task.state,
+          runVisible: false,
+          createdAt: task.createdAt,
         },
       };
+    let persistentStateUpdated = true;
+    try {
+      await updateAgentBuildTask(requestId, agentId, {
+        state: taskStateFromRun(run),
+        githubRunId: String(run.id),
+        githubStatus: run.status,
+        conclusion: run.conclusion,
+        sourceCommit: run.head_sha,
+        runUrl: run.html_url,
+        failureReason:
+          run.conclusion && run.conclusion !== "success"
+            ? `GitHub Actions concluded: ${run.conclusion}`
+            : null,
+      });
+    } catch {
+      persistentStateUpdated = false;
+    }
     return {
       status: 200,
       body: {
         requestId,
+        state: taskStateFromRun(run),
+        persistentStateUpdated,
         runId: run.id,
         url: run.html_url,
         status: run.status,
@@ -343,9 +426,21 @@ export async function getAgentBuildStatus(
 
 export async function getAgentBuildArtifacts(
   requestId: string,
+  agentId: string,
 ): Promise<PlatformApiResult> {
   if (!/^[0-9a-f-]{36}$/i.test(requestId))
     return { status: 400, body: { error: "invalid_request_id" } };
+  let task;
+  try {
+    task = await getAgentBuildTaskForAgent(requestId, agentId);
+  } catch {
+    return {
+      status: 503,
+      body: { error: "agent_task_store_unavailable" },
+    };
+  }
+  if (!task) return { status: 404, body: { error: "build_request_not_found" } };
+
   const token = process.env.PLATFORM_GITHUB_ACTIONS_TOKEN;
   if (!token)
     return {
@@ -413,6 +508,7 @@ export async function getAgentBuildArtifacts(
 export async function getAgentArtifactDownload(
   requestId: string,
   rawArtifactId: string,
+  agentId: string,
 ): Promise<PlatformApiResult> {
   if (!/^[0-9a-f-]{36}$/i.test(requestId))
     return { status: 400, body: { error: "invalid_request_id" } };
@@ -421,6 +517,17 @@ export async function getAgentArtifactDownload(
   const artifactId = Number(rawArtifactId);
   if (!Number.isSafeInteger(artifactId))
     return { status: 400, body: { error: "invalid_artifact_id" } };
+  let task;
+  try {
+    task = await getAgentBuildTaskForAgent(requestId, agentId);
+  } catch {
+    return {
+      status: 503,
+      body: { error: "agent_task_store_unavailable" },
+    };
+  }
+  if (!task) return { status: 404, body: { error: "build_request_not_found" } };
+
   const token = process.env.PLATFORM_GITHUB_ACTIONS_TOKEN;
   if (!token)
     return {
@@ -558,7 +665,8 @@ export function registerPlatformApi(app: Express) {
     "/api/platform/v1/builds",
     requireAgentScope("build:dispatch"),
     async (req: Request<unknown, unknown, DispatchBody>, res) => {
-      const result = await dispatchAgentBuild(req.body ?? {});
+      const identity = res.locals.agent as AgentIdentity;
+      const result = await dispatchAgentBuild(req.body ?? {}, identity.agentId);
       res.status(result.status).json(result.body);
     },
   );
@@ -567,7 +675,11 @@ export function registerPlatformApi(app: Express) {
     "/api/platform/v1/builds/:requestId",
     requireAgentScope("build:read"),
     async (req, res) => {
-      const result = await getAgentBuildStatus(req.params.requestId);
+      const identity = res.locals.agent as AgentIdentity;
+      const result = await getAgentBuildStatus(
+        req.params.requestId,
+        identity.agentId,
+      );
       res.status(result.status).json(result.body);
     },
   );
@@ -576,7 +688,11 @@ export function registerPlatformApi(app: Express) {
     "/api/platform/v1/builds/:requestId/artifacts",
     requireAgentScope("artifacts:read"),
     async (req, res) => {
-      const result = await getAgentBuildArtifacts(req.params.requestId);
+      const identity = res.locals.agent as AgentIdentity;
+      const result = await getAgentBuildArtifacts(
+        req.params.requestId,
+        identity.agentId,
+      );
       res.status(result.status).json(result.body);
     },
   );
@@ -585,9 +701,11 @@ export function registerPlatformApi(app: Express) {
     "/api/platform/v1/builds/:requestId/artifacts/:artifactId/download",
     requireAgentScope("artifacts:read"),
     async (req, res) => {
+      const identity = res.locals.agent as AgentIdentity;
       const result = await getAgentArtifactDownload(
         req.params.requestId,
         req.params.artifactId,
+        identity.agentId,
       );
       if (result.status === 302 && typeof result.body.location === "string") {
         res.setHeader("Cache-Control", "no-store");

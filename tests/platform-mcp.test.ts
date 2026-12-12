@@ -1,7 +1,22 @@
 import { createHash, randomBytes } from "node:crypto";
 import express from "express";
 import { createServer, type Server } from "node:http";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+
+const agentBuildStoreMocks = vi.hoisted(() => ({
+  createAgentBuildTask: vi.fn(),
+  getAgentBuildTaskForAgent: vi.fn(),
+  updateAgentBuildTask: vi.fn(),
+}));
+vi.mock("../server/_core/platformAgentBuildStore", () => agentBuildStoreMocks);
 import {
   Client,
   StreamableHTTPClientTransport,
@@ -25,6 +40,12 @@ const fullAccessTokenHash = createHash("sha256")
   .digest("hex");
 let server: Server;
 let baseUrl: string;
+
+beforeEach(() => {
+  agentBuildStoreMocks.createAgentBuildTask.mockResolvedValue(undefined);
+  agentBuildStoreMocks.getAgentBuildTaskForAgent.mockResolvedValue(null);
+  agentBuildStoreMocks.updateAgentBuildTask.mockResolvedValue(undefined);
+});
 
 beforeAll(async () => {
   process.env.PLATFORM_AGENT_TOKENS_JSON = JSON.stringify({
@@ -197,6 +218,19 @@ describe("authenticated platform MCP endpoint", () => {
       expect(calls[0]?.url).toContain("android-project.yml/dispatches");
       expect(calls[0]?.init?.method).toBe("POST");
       const requestBody = JSON.parse(String(calls[0]?.init?.body));
+      expect(agentBuildStoreMocks.createAgentBuildTask).toHaveBeenCalledWith(
+        expect.objectContaining({
+          requestId: payload.requestId,
+          agentId: "mcp-dispatch-test",
+          repository: "example/mobile",
+          ref: "main",
+        }),
+      );
+      expect(agentBuildStoreMocks.updateAgentBuildTask).toHaveBeenCalledWith(
+        payload.requestId,
+        "mcp-dispatch-test",
+        { state: "accepted" },
+      );
       expect(requestBody.inputs).toMatchObject({
         repository: "https://github.com/example/mobile",
         ref: "main",
@@ -220,6 +254,12 @@ describe("authenticated platform MCP endpoint", () => {
     process.env.PLATFORM_GITHUB_ACTIONS_TOKEN = "test-server-token";
     const originalFetch = globalThis.fetch;
     const requestId = "b2ecf347-11b4-4a79-895b-3ac1968e2222";
+    agentBuildStoreMocks.getAgentBuildTaskForAgent.mockResolvedValue({
+      requestId,
+      agentId: "mcp-full-read-test",
+      state: "accepted",
+      createdAt: new Date("2026-12-12T05:00:00Z"),
+    });
     const calls: string[] = [];
     let upstreamFailure: number | null = null;
     vi.stubGlobal(
@@ -292,11 +332,27 @@ describe("authenticated platform MCP endpoint", () => {
       expect(status.isError).not.toBe(true);
       expect(JSON.parse(statusText.text)).toMatchObject({
         requestId,
+        state: "completed",
+        persistentStateUpdated: true,
         runId: 7654321,
         status: "completed",
         conclusion: "success",
         sourceCommit: "abcdef0123456789",
       });
+      expect(
+        agentBuildStoreMocks.getAgentBuildTaskForAgent,
+      ).toHaveBeenCalledWith(requestId, "mcp-full-read-test");
+      expect(agentBuildStoreMocks.updateAgentBuildTask).toHaveBeenCalledWith(
+        requestId,
+        "mcp-full-read-test",
+        expect.objectContaining({
+          state: "completed",
+          githubRunId: "7654321",
+          githubStatus: "completed",
+          conclusion: "success",
+          sourceCommit: "abcdef0123456789",
+        }),
+      );
 
       const artifacts = await client.callTool({
         name: "platform_build_artifacts",

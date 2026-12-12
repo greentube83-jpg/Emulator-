@@ -1,7 +1,22 @@
 import { createHash, randomBytes } from "node:crypto";
 import express from "express";
 import { createServer, type Server } from "node:http";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+
+const agentBuildStoreMocks = vi.hoisted(() => ({
+  createAgentBuildTask: vi.fn(),
+  getAgentBuildTaskForAgent: vi.fn(),
+  updateAgentBuildTask: vi.fn(),
+}));
+vi.mock("../server/_core/platformAgentBuildStore", () => agentBuildStoreMocks);
 
 import {
   PLATFORM_CAPABILITIES,
@@ -12,6 +27,12 @@ import { platformAgentRateLimiter } from "../server/_core/platformAgentAuth";
 
 let server: Server;
 let baseUrl: string;
+
+beforeEach(() => {
+  agentBuildStoreMocks.createAgentBuildTask.mockResolvedValue(undefined);
+  agentBuildStoreMocks.getAgentBuildTaskForAgent.mockResolvedValue(null);
+  agentBuildStoreMocks.updateAgentBuildTask.mockResolvedValue(undefined);
+});
 
 beforeAll(async () => {
   const app = express();
@@ -40,7 +61,7 @@ describe("platform capability discovery", () => {
     expect(payload.capabilities).toEqual(PLATFORM_CAPABILITIES.capabilities);
   });
 
-  it("does not claim a verified emulator pass while the latest hosted run is blocked", () => {
+  it("reports run 19's rendered app startup smoke without claiming functional QA", () => {
     const capabilities = Object.fromEntries(
       PLATFORM_CAPABILITIES.capabilities.map((capability) => [
         capability.id,
@@ -48,7 +69,7 @@ describe("platform capability discovery", () => {
       ]),
     );
     expect(capabilities["android-ci-build"].status).toBe("PARTIAL");
-    expect(capabilities["android-emulator-smoke-test"].status).toBe("BLOCKED");
+    expect(capabilities["android-emulator-smoke-test"].status).toBe("PARTIAL");
     expect(capabilities["physical-device-verification"].status).toBe("BLOCKED");
     expect(capabilities["rest-capability-discovery"].status).toBe(
       "REAL + VERIFIED",
@@ -142,6 +163,12 @@ describe("authorized artifact download", () => {
 
     const originalFetch = globalThis.fetch;
     const requestId = "8eb7054e-f927-43b9-a722-37cc5d712b12";
+    agentBuildStoreMocks.getAgentBuildTaskForAgent.mockResolvedValueOnce({
+      requestId,
+      agentId: "artifact-download-test",
+      state: "accepted",
+      createdAt: new Date("2026-12-12T05:07:00Z"),
+    });
     const signedArchiveUrl =
       "https://artifact-storage.example.net/download?signature=short-lived";
     const calls: Array<{ url: string; init?: RequestInit }> = [];
@@ -217,6 +244,57 @@ describe("authorized artifact download", () => {
         );
       }
       expect(calls[2]?.init?.redirect).toBe("manual");
+    } finally {
+      vi.unstubAllGlobals();
+      if (priorRegistry === undefined)
+        delete process.env.PLATFORM_AGENT_TOKENS_JSON;
+      else process.env.PLATFORM_AGENT_TOKENS_JSON = priorRegistry;
+      if (priorGitHubToken === undefined)
+        delete process.env.PLATFORM_GITHUB_ACTIONS_TOKEN;
+      else process.env.PLATFORM_GITHUB_ACTIONS_TOKEN = priorGitHubToken;
+    }
+  });
+
+  it("hides build requests not owned by the authenticated agent", async () => {
+    const agentToken = randomBytes(32).toString("hex");
+    const agentTokenHash = createHash("sha256")
+      .update(agentToken)
+      .digest("hex");
+    const priorRegistry = process.env.PLATFORM_AGENT_TOKENS_JSON;
+    const priorGitHubToken = process.env.PLATFORM_GITHUB_ACTIONS_TOKEN;
+    process.env.PLATFORM_AGENT_TOKENS_JSON = JSON.stringify({
+      [agentTokenHash]: {
+        agentId: "different-agent",
+        scopes: ["artifacts:read"],
+      },
+    });
+    process.env.PLATFORM_GITHUB_ACTIONS_TOKEN = "server-only-github-token";
+    const requestId = "8eb7054e-f927-43b9-a722-37cc5d712b12";
+    agentBuildStoreMocks.getAgentBuildTaskForAgent.mockResolvedValueOnce(null);
+    const originalFetch = globalThis.fetch;
+    let githubCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).startsWith("https://api.github.com/"))
+          githubCalls += 1;
+        return originalFetch(input, init);
+      },
+    );
+
+    try {
+      const response = await fetch(
+        `${baseUrl}/api/platform/v1/builds/${requestId}/artifacts`,
+        { headers: { Authorization: `Bearer ${agentToken}` } },
+      );
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual({
+        error: "build_request_not_found",
+      });
+      expect(
+        agentBuildStoreMocks.getAgentBuildTaskForAgent,
+      ).toHaveBeenCalledWith(requestId, "different-agent");
+      expect(githubCalls).toBe(0);
     } finally {
       vi.unstubAllGlobals();
       if (priorRegistry === undefined)

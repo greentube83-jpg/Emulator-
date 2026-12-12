@@ -127,11 +127,14 @@ export function registerPlatformMcp(app: Express) {
           }),
         },
         async ({ repository, ref, gradleTasks }) => {
-          const result = await dispatchAgentBuild({
-            repository,
-            ref,
-            gradleTasks,
-          });
+          const result = await dispatchAgentBuild(
+            {
+              repository,
+              ref,
+              gradleTasks,
+            },
+            identity.agentId,
+          );
           return apiToolResult(result.status, result.body);
         },
       );
@@ -146,7 +149,7 @@ export function registerPlatformMcp(app: Express) {
           inputSchema: z.object({ requestId: z.string().uuid() }),
         },
         async ({ requestId }) => {
-          const result = await getAgentBuildStatus(requestId);
+          const result = await getAgentBuildStatus(requestId, identity.agentId);
           return apiToolResult(result.status, result.body);
         },
       );
@@ -177,7 +180,10 @@ export function registerPlatformMcp(app: Express) {
           inputSchema: z.object({ requestId: z.string().uuid() }),
         },
         async ({ requestId }) => {
-          const result = await getAgentBuildArtifacts(requestId);
+          const result = await getAgentBuildArtifacts(
+            requestId,
+            identity.agentId,
+          );
           return apiToolResult(result.status, result.body);
         },
       );

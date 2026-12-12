@@ -1,0 +1,36 @@
+# PROJECT_STATUS.md — Emulator- Android Engineering Platform
+
+**Snapshot:** commit `12eef676a0587d9d07541c3727d5643d880a938c` on `main`, pushed to the public repository. This is a partial engineering platform, not the production autonomous system in the master specification.
+
+## Evidence status
+
+Only the specification's allowed status labels are used below.
+
+| Subsystem                                  | Status          | Verified facts and limits                                                                                                                                                                                                                                                                                                                           |
+| ------------------------------------------ | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Platform Android debug build               | PARTIAL         | GitHub Actions built a debug APK on earlier runs, including run 9. A successful compilation is not a runtime pass.                                                                                                                                                                                                                                  |
+| Hosted emulator install/launch             | BLOCKED         | Runs 8 and 9 failed with `Timeout waiting for emulator to boot`. Run 9's check annotation records the failure; its artifact API returned zero artifacts. No successful install/launch evidence is claimed.                                                                                                                                          |
+| Local TypeScript, lint and tests           | REAL + VERIFIED | `pnpm install --frozen-lockfile`, targeted Prettier checks, `pnpm lint`, `pnpm check`, `pnpm test`, and `git diff --check` passed for the MCP/status milestone. Tests: 45 passed, 1 skipped. Whole-repository Prettier still flags unrelated pre-existing files; changed files pass targeted checks.                                                |
+| REST agent authentication                  | PARTIAL         | Hashed bearer-token registry, constant-time token-hash comparison, named scopes, validation, and dispatch/status/artifact-metadata route code. No live credentials or production deployment configuration are present here.                                                                                                                         |
+| REST build dispatch                        | PARTIAL         | Allowlisted GitHub Actions dispatch code exists. It has not been verified end to end because the required server-side token registry, GitHub Actions token, and repository allowlist are unavailable in this environment.                                                                                                                           |
+| MCP                                        | PARTIAL         | Official TypeScript SDK Streamable HTTP endpoint exposes authenticated capability discovery and a `build:read`-scoped latest-build tool. Protocol tests exercise tool listing/calling, unauthenticated rejection, and scope filtering. MCP write tools, resumable sessions/SSE, artifact bytes, logs, screenshots, and runtime controls are absent. |
+| Durable jobs, webhooks, agent coordination | MISSING         | GitHub Actions holds workflow run state; there is no platform-owned persistent queue/job store, task orchestration, webhook delivery, audit sink, or agent-to-agent coordination.                                                                                                                                                                   |
+| Interactive UI/runtime testing             | MISSING         | No remote live display, touch/keyboard controls, navigation/workflow automation, video capture, hierarchy retrieval, or regression exploration API is implemented. The existing CI step is only an install/launch smoke attempt and is currently blocked at emulator boot.                                                                          |
+| Release signing and publication            | MISSING         | No managed signing-key storage, release approval gate, signed release APK/AAB pipeline, or GitHub Release publication flow is configured.                                                                                                                                                                                                           |
+| Physical Galaxy S24 verification           | BLOCKED         | No handset is attached to this execution environment and no physical-device bridge is configured. Emulator results cannot establish S24 performance or compatibility.                                                                                                                                                                               |
+
+## Recent evidence
+
+- [Run 9](https://github.com/greentube83-jpg/Emulator-/actions/runs/48896133719), commit `cb251c3`: debug APK build succeeded, but the emulator smoke-test step failed with `Timeout waiting for emulator to boot`; the run returned zero artifacts.
+- [Run 11](https://github.com/greentube83-jpg/Emulator-/actions/runs/48932166924), commit `12eef67`: triggered by the MCP commit. Its state was still in progress at the time of this snapshot; no outcome is inferred.
+- The current unpushed workflow candidate adds the upstream Android Emulator Runner's documented KVM udev setup. It has not yet been shown to solve the boot failure; only a passing exact-commit run with install/launch and evidence artifacts can establish that.
+
+## References and handover
+
+- [Agent REST/MCP contract and server configuration](docs-agent-api.md)
+- [Remaining implementation roadmap](TODO.md)
+- [Generic external Android build guide](docs-external-android-pipeline.md)
+- [Android Emulator Runner upstream configuration guidance](https://github.com/ReactiveCircus/android-emulator-runner/blob/main/README.md#usage--examples)
+- [Current public repository and Actions](https://github.com/greentube83-jpg/Emulator-/actions)
+
+The full acceptance test remains unmet. An external agent has not yet independently inspected and improved an Android project, built it, installed and operated it on a real emulator, executed functional tests, repaired a real failure, rebuilt/retested, and produced retained evidence plus an approved signed release.

@@ -8,8 +8,8 @@ Statuses describe only work present in the repository. A CI build passing is not
 - [x] TypeScript checks, unit tests, and lint run before APK generation.
 - [x] Workflow targets an Android Emulator with x86_64 APK support.
 - [x] Workflow contains an install/launch/process/logcat/evidence step.
-- [ ] Verify that step completes on a hosted emulator after boot-timeout remediation; runs 8 and 9 are both failed, and run 8's failure was emulator boot timeout.
-- [ ] Verify a real APK and evidence artifact exist for a successful exact-commit run; run 8 produced neither.
+- [ ] Verify that step completes on a hosted emulator after boot-timeout remediation; runs 8 and 9 both failed with `Timeout waiting for emulator to boot`.
+- [ ] Verify a real APK and evidence artifact exist for a successful exact-commit run; run 8 produced neither, and run 9's artifact API returned zero artifacts.
 
 ## Milestone 2 — Operator and discovery surfaces
 
@@ -47,7 +47,9 @@ Statuses describe only work present in the repository. A CI build passing is not
 ## Last known verification
 
 - Run 8 (`5db6161`) built the debug APK but failed because the hosted emulator timed out while booting; install/launch did not execute.
-- Run 9 (`cb251c3`) adds a 20-minute emulator boot timeout and more CPU/RAM; GitHub now reports the run failed. The public API rate limit prevented retrieving its failing step and artifact list; do not infer that install/launch passed.
+- [Run 9](https://github.com/greentube83-jpg/Emulator-/actions/runs/48896133719) (`cb251c3`) adds a 20-minute emulator boot timeout and more CPU/RAM; GitHub's check annotation identifies `Timeout waiting for emulator to boot`, and the artifact API returned zero artifacts. Install/launch did not pass.
+- Run 11 is currently running for commit `12eef676`; see [GitHub Actions run 11](https://github.com/greentube83-jpg/Emulator-/actions/runs/48932166924) for its eventual result. No result is inferred while it is in progress.
+- The current local workflow candidate adds the upstream-documented KVM udev setup used by the [Android Emulator Runner](https://github.com/ReactiveCircus/android-emulator-runner/blob/main/README.md#usage--examples); this hardening has not been pushed while run 11 is in progress.
 - The generic external-project workflow's multiline Gradle-task example was found to be invalid YAML and is corrected locally; rerun workflow validation before treating that correction as delivered.
 
 ## Preserved sample app

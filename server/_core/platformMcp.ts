@@ -86,7 +86,7 @@ export function registerPlatformMcp(app: Express) {
       "platform_capabilities",
       {
         description:
-          "Discover implemented, conditional, blocked, and missing platform capabilities. Statuses describe real behavior and do not imply unverified tests passed.",
+          "Discover platform capabilities using only REAL + VERIFIED, UNVERIFIED, PARTIAL, MISSING, or BLOCKED statuses. Statuses describe observed behavior and do not imply unverified tests passed.",
         inputSchema: z.object({}),
       },
       async () => jsonToolResult(PLATFORM_CAPABILITIES),

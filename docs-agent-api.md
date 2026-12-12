@@ -14,6 +14,8 @@ Do not commit any of these values. Deployment should use a managed secret store 
 
 ## Endpoints
 
+Capability discovery uses only these evidence statuses: `REAL + VERIFIED`, `UNVERIFIED`, `PARTIAL`, `MISSING`, and `BLOCKED`. These labels report implementation and evidence boundaries; a successful build alone does not imply runtime verification.
+
 All protected calls use `Authorization: Bearer <agent-token>` and JSON. Authentication checks the SHA-256 digest against the configured registry and then enforces the endpoint scope.
 
 - `GET /api/platform/v1/capabilities` — public capability/status discovery.

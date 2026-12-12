@@ -13,66 +13,66 @@ export const PLATFORM_CAPABILITIES = {
   capabilities: [
     {
       id: "android-ci-build",
-      status: "partial",
+      status: "PARTIAL",
       description:
         "GitHub Actions builds the platform debug APK. The latest hosted emulator run failed to boot; see the workflow run for current evidence.",
     },
     {
       id: "android-emulator-smoke-test",
-      status: "blocked",
+      status: "BLOCKED",
       description:
         "The APK built, but the most recent hosted emulator timed out during boot before install/launch. Do not treat this capability as currently verified.",
     },
     {
       id: "rest-capability-discovery",
-      status: "implemented",
+      status: "REAL + VERIFIED",
       description: "Public machine-readable capability discovery is available.",
     },
     {
       id: "rest-agent-build-dispatch",
-      status: "conditional",
+      status: "PARTIAL",
       description:
         "Scoped bearer authentication and workflow dispatch are implemented; operation requires configured hashed agent tokens, a repository allowlist, and a server-side GitHub Actions token.",
     },
     {
       id: "rest-agent-build-status",
-      status: "conditional",
+      status: "PARTIAL",
       description:
         "Agent-scoped workflow status lookup is implemented and requires agent credentials plus server-side GitHub read access.",
     },
     {
       id: "rest-agent-artifact-metadata",
-      status: "conditional",
+      status: "PARTIAL",
       description:
         "Build artifact metadata lookup is available; downloading artifact contents through this API is not implemented.",
     },
     {
       id: "mcp-server",
-      status: "partial",
+      status: "PARTIAL",
       description:
         "Authenticated stateless Streamable HTTP MCP exposes capability discovery and, for build:read agents, latest-build status. Build dispatch, artifact download, logs, and runtime interaction are not MCP tools yet.",
     },
     {
       id: "persistent-agent-jobs",
-      status: "partial",
+      status: "PARTIAL",
       description:
         "GitHub Actions retains the dispatched workflow execution; no platform-owned durable job database, cancellation, webhook, or coordination service exists.",
     },
     {
       id: "interactive-runtime-testing",
-      status: "not-implemented",
+      status: "MISSING",
       description:
         "No remote touch, screen streaming, comprehensive UI automation, or regression exploration is available.",
     },
     {
       id: "release-signing-and-publishing",
-      status: "not-implemented",
+      status: "MISSING",
       description:
         "No signing credentials, release approval flow, or publication integration is configured.",
     },
     {
       id: "physical-device-verification",
-      status: "not-implemented",
+      status: "BLOCKED",
       description:
         "Hosted emulator runs do not verify Samsung Galaxy S24 hardware.",
     },

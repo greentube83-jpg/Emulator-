@@ -26,6 +26,9 @@ jobs:
         uses: actions/setup-node@v5
         with:
           node-version: 22
+          # pnpm is enabled in the next step; setup-node's default package-manager
+          # cache probes for pnpm before Corepack has put it on PATH.
+          package-manager-cache: false
 
       - name: Enable pnpm
         run: corepack enable

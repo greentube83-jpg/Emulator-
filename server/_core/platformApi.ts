@@ -21,7 +21,7 @@ export const PLATFORM_CAPABILITIES = {
       id: "android-emulator-smoke-test",
       status: "BLOCKED",
       description:
-        "The APK built, but the most recent hosted emulator timed out during boot before install/launch. Do not treat this capability as currently verified.",
+        "The last completed hosted emulator run timed out during boot before install/launch. Newer runs are in progress or queued; do not treat this capability as verified until a run completes installation and launch.",
     },
     {
       id: "rest-capability-discovery",
@@ -50,7 +50,7 @@ export const PLATFORM_CAPABILITIES = {
       id: "mcp-server",
       status: "PARTIAL",
       description:
-        "Authenticated stateless Streamable HTTP MCP exposes capability discovery and, for build:read agents, latest-build status. Build dispatch, artifact download, logs, and runtime interaction are not MCP tools yet.",
+        "Authenticated stateless Streamable HTTP MCP exposes capability discovery, scope-gated GitHub build dispatch, exact request status, and artifact metadata. Artifact-byte download, logs, runtime interaction, and durable MCP sessions are not implemented.",
     },
     {
       id: "persistent-agent-jobs",
@@ -101,10 +101,15 @@ type ArtifactPayload = {
     archive_download_url: string;
   }>;
 };
-type DispatchBody = {
+export type DispatchBody = {
   repository?: unknown;
   ref?: unknown;
   gradleTasks?: unknown;
+};
+
+export type PlatformApiResult = {
+  status: number;
+  body: Record<string, unknown>;
 };
 
 function githubHeaders(token: string) {
@@ -179,24 +184,223 @@ async function githubJson<T>(
 async function findAgentRun(
   requestId: string,
   token: string,
-): Promise<WorkflowRun | null> {
+): Promise<{ run: WorkflowRun | null; errorStatus?: number }> {
   const result = await githubJson<RunPayload>(
     `/repos/${PLATFORM_REPOSITORY}/actions/workflows/${GENERIC_WORKFLOW_FILE}/runs?event=workflow_dispatch&branch=main&per_page=100`,
     token,
   );
-  if (!result.ok) return null;
-  return (
-    result.data?.workflow_runs?.find(
-      (run) => run.display_title === `agent-build-${requestId}`,
-    ) ?? null
-  );
+  if (!result.ok) return { run: null, errorStatus: result.status };
+  return {
+    run:
+      result.data?.workflow_runs?.find(
+        (run) => run.display_title === `agent-build-${requestId}`,
+      ) ?? null,
+  };
 }
 
-function failConfiguration(res: Response, variable: string) {
-  res.status(503).json({
-    error: "agent_build_control_not_configured",
-    requiredConfiguration: variable,
-  });
+export async function dispatchAgentBuild(
+  body: DispatchBody,
+): Promise<PlatformApiResult> {
+  const token = process.env.PLATFORM_GITHUB_ACTIONS_TOKEN;
+  if (!token)
+    return {
+      status: 503,
+      body: {
+        error: "agent_build_control_not_configured",
+        requiredConfiguration: "PLATFORM_GITHUB_ACTIONS_TOKEN",
+      },
+    };
+  const allowlist = allowedRepositories();
+  if (!allowlist.size)
+    return {
+      status: 503,
+      body: {
+        error: "agent_build_control_not_configured",
+        requiredConfiguration: "PLATFORM_ALLOWED_REPOSITORIES",
+      },
+    };
+  const input = parseDispatch(body);
+  if (!input)
+    return {
+      status: 400,
+      body: {
+        error: "invalid_build_request",
+        expected: {
+          repository: "owner/repository",
+          ref: "branch-or-tag",
+          gradleTasks: "space-separated Gradle task names",
+        },
+      },
+    };
+  if (!allowlist.has(input.repository))
+    return { status: 403, body: { error: "repository_not_allowed" } };
+
+  const requestId = randomUUID();
+  try {
+    const response = await fetch(
+      `${GITHUB_API}/repos/${PLATFORM_REPOSITORY}/actions/workflows/${GENERIC_WORKFLOW_FILE}/dispatches`,
+      {
+        method: "POST",
+        headers: {
+          ...githubHeaders(token),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          ref: "main",
+          inputs: {
+            repository: `https://github.com/${input.repository}`,
+            ref: input.ref,
+            gradle_tasks: input.gradleTasks,
+            emulator_smoke: "false",
+            request_id: requestId,
+          },
+        }),
+        signal: AbortSignal.timeout(12_000),
+      },
+    );
+    if (response.status !== 204)
+      return {
+        status: 502,
+        body: {
+          error: "github_workflow_dispatch_failed",
+          upstreamStatus: response.status,
+        },
+      };
+    return {
+      status: 202,
+      body: {
+        requestId,
+        state: "dispatch_accepted",
+        statusUrl: `/api/platform/v1/builds/${requestId}`,
+        limitation:
+          "This workflow runs configured Gradle tasks only; generic emulator installation and UI testing are not implemented.",
+      },
+    };
+  } catch {
+    return {
+      status: 503,
+      body: { error: "github_workflow_dispatch_unavailable" },
+    };
+  }
+}
+
+export async function getAgentBuildStatus(
+  requestId: string,
+): Promise<PlatformApiResult> {
+  if (!/^[0-9a-f-]{36}$/i.test(requestId))
+    return { status: 400, body: { error: "invalid_request_id" } };
+  const token = process.env.PLATFORM_GITHUB_ACTIONS_TOKEN;
+  if (!token)
+    return {
+      status: 503,
+      body: {
+        error: "agent_build_control_not_configured",
+        requiredConfiguration: "PLATFORM_GITHUB_ACTIONS_TOKEN",
+      },
+    };
+  try {
+    const lookup = await findAgentRun(requestId, token);
+    if (lookup.errorStatus)
+      return {
+        status: 502,
+        body: {
+          error: "github_status_unavailable",
+          upstreamStatus: lookup.errorStatus,
+        },
+      };
+    const run = lookup.run;
+    if (!run)
+      return {
+        status: 404,
+        body: {
+          error: "build_run_not_found_or_not_yet_visible",
+          requestId,
+        },
+      };
+    return {
+      status: 200,
+      body: {
+        requestId,
+        runId: run.id,
+        url: run.html_url,
+        status: run.status,
+        conclusion: run.conclusion,
+        sourceCommit: run.head_sha,
+        createdAt: run.created_at,
+        trigger: run.event,
+      },
+    };
+  } catch {
+    return { status: 503, body: { error: "github_status_unavailable" } };
+  }
+}
+
+export async function getAgentBuildArtifacts(
+  requestId: string,
+): Promise<PlatformApiResult> {
+  if (!/^[0-9a-f-]{36}$/i.test(requestId))
+    return { status: 400, body: { error: "invalid_request_id" } };
+  const token = process.env.PLATFORM_GITHUB_ACTIONS_TOKEN;
+  if (!token)
+    return {
+      status: 503,
+      body: {
+        error: "agent_build_control_not_configured",
+        requiredConfiguration: "PLATFORM_GITHUB_ACTIONS_TOKEN",
+      },
+    };
+  try {
+    const lookup = await findAgentRun(requestId, token);
+    if (lookup.errorStatus)
+      return {
+        status: 502,
+        body: {
+          error: "github_status_unavailable",
+          upstreamStatus: lookup.errorStatus,
+        },
+      };
+    const run = lookup.run;
+    if (!run)
+      return {
+        status: 404,
+        body: { error: "build_run_not_found", requestId },
+      };
+    const result = await githubJson<ArtifactPayload>(
+      `/repos/${PLATFORM_REPOSITORY}/actions/runs/${run.id}/artifacts`,
+      token,
+    );
+    if (!result.ok)
+      return {
+        status: 502,
+        body: {
+          error: "github_artifact_metadata_unavailable",
+          upstreamStatus: result.status,
+        },
+      };
+    return {
+      status: 200,
+      body: {
+        requestId,
+        runId: run.id,
+        artifacts: (result.data?.artifacts ?? []).map(
+          ({ id, name, size_in_bytes, expired, created_at }) => ({
+            id,
+            name,
+            sizeBytes: size_in_bytes,
+            expired,
+            createdAt: created_at,
+          }),
+        ),
+        download:
+          "Artifact byte proxy/download is not implemented; use the linked GitHub run with appropriately authorized GitHub access.",
+      },
+    };
+  } catch {
+    return {
+      status: 503,
+      body: { error: "github_artifact_metadata_unavailable" },
+    };
+  }
 }
 
 export function registerPlatformApi(app: Express) {
@@ -245,72 +449,8 @@ export function registerPlatformApi(app: Express) {
     "/api/platform/v1/builds",
     requireAgentScope("build:dispatch"),
     async (req: Request<unknown, unknown, DispatchBody>, res) => {
-      const token = process.env.PLATFORM_GITHUB_ACTIONS_TOKEN;
-      if (!token)
-        return failConfiguration(res, "PLATFORM_GITHUB_ACTIONS_TOKEN");
-      const allowlist = allowedRepositories();
-      if (!allowlist.size)
-        return failConfiguration(res, "PLATFORM_ALLOWED_REPOSITORIES");
-      const input = parseDispatch(req.body ?? {});
-      if (!input) {
-        res.status(400).json({
-          error: "invalid_build_request",
-          expected: {
-            repository: "owner/repository",
-            ref: "branch-or-tag",
-            gradleTasks: "space-separated Gradle task names",
-          },
-        });
-        return;
-      }
-      if (!allowlist.has(input.repository)) {
-        res.status(403).json({ error: "repository_not_allowed" });
-        return;
-      }
-      const requestId = randomUUID();
-      try {
-        const response = await fetch(
-          `${GITHUB_API}/repos/${PLATFORM_REPOSITORY}/actions/workflows/${GENERIC_WORKFLOW_FILE}/dispatches`,
-          {
-            method: "POST",
-            headers: {
-              ...githubHeaders(token),
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              ref: "main",
-              inputs: {
-                repository: `https://github.com/${input.repository}`,
-                ref: input.ref,
-                gradle_tasks: input.gradleTasks,
-                emulator_smoke: "false",
-                request_id: requestId,
-              },
-            }),
-            signal: AbortSignal.timeout(12_000),
-          },
-        );
-        if (response.status !== 204) {
-          res
-            .status(
-              response.status === 401 || response.status === 403 ? 502 : 502,
-            )
-            .json({
-              error: "github_workflow_dispatch_failed",
-              upstreamStatus: response.status,
-            });
-          return;
-        }
-        res.status(202).json({
-          requestId,
-          state: "dispatch_accepted",
-          statusUrl: `/api/platform/v1/builds/${requestId}`,
-          limitation:
-            "This workflow runs configured Gradle tasks only; generic emulator installation and UI testing are not implemented.",
-        });
-      } catch {
-        res.status(503).json({ error: "github_workflow_dispatch_unavailable" });
-      }
+      const result = await dispatchAgentBuild(req.body ?? {});
+      res.status(result.status).json(result.body);
     },
   );
 
@@ -318,35 +458,8 @@ export function registerPlatformApi(app: Express) {
     "/api/platform/v1/builds/:requestId",
     requireAgentScope("build:read"),
     async (req, res) => {
-      if (!/^[0-9a-f-]{36}$/i.test(req.params.requestId)) {
-        res.status(400).json({ error: "invalid_request_id" });
-        return;
-      }
-      const token = process.env.PLATFORM_GITHUB_ACTIONS_TOKEN;
-      if (!token)
-        return failConfiguration(res, "PLATFORM_GITHUB_ACTIONS_TOKEN");
-      try {
-        const run = await findAgentRun(req.params.requestId, token);
-        if (!run) {
-          res.status(404).json({
-            error: "build_run_not_found_or_not_yet_visible",
-            requestId: req.params.requestId,
-          });
-          return;
-        }
-        res.json({
-          requestId: req.params.requestId,
-          runId: run.id,
-          url: run.html_url,
-          status: run.status,
-          conclusion: run.conclusion,
-          sourceCommit: run.head_sha,
-          createdAt: run.created_at,
-          trigger: run.event,
-        });
-      } catch {
-        res.status(503).json({ error: "github_status_unavailable" });
-      }
+      const result = await getAgentBuildStatus(req.params.requestId);
+      res.status(result.status).json(result.body);
     },
   );
 
@@ -354,51 +467,8 @@ export function registerPlatformApi(app: Express) {
     "/api/platform/v1/builds/:requestId/artifacts",
     requireAgentScope("artifacts:read"),
     async (req, res) => {
-      if (!/^[0-9a-f-]{36}$/i.test(req.params.requestId)) {
-        res.status(400).json({ error: "invalid_request_id" });
-        return;
-      }
-      const token = process.env.PLATFORM_GITHUB_ACTIONS_TOKEN;
-      if (!token)
-        return failConfiguration(res, "PLATFORM_GITHUB_ACTIONS_TOKEN");
-      try {
-        const run = await findAgentRun(req.params.requestId, token);
-        if (!run) {
-          res.status(404).json({
-            error: "build_run_not_found",
-            requestId: req.params.requestId,
-          });
-          return;
-        }
-        const result = await githubJson<ArtifactPayload>(
-          `/repos/${PLATFORM_REPOSITORY}/actions/runs/${run.id}/artifacts`,
-          token,
-        );
-        if (!result.ok) {
-          res.status(502).json({
-            error: "github_artifact_metadata_unavailable",
-            upstreamStatus: result.status,
-          });
-          return;
-        }
-        res.json({
-          requestId: req.params.requestId,
-          runId: run.id,
-          artifacts: (result.data?.artifacts ?? []).map(
-            ({ id, name, size_in_bytes, expired, created_at }) => ({
-              id,
-              name,
-              sizeBytes: size_in_bytes,
-              expired,
-              createdAt: created_at,
-            }),
-          ),
-          download:
-            "Artifact byte proxy/download is not implemented; use the linked GitHub run with appropriately authorized GitHub access.",
-        });
-      } catch {
-        res.status(503).json({ error: "github_artifact_metadata_unavailable" });
-      }
+      const result = await getAgentBuildArtifacts(req.params.requestId);
+      res.status(result.status).json(result.body);
     },
   );
 }

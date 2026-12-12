@@ -3,7 +3,12 @@ import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
 import { authenticateAgent, parseAgentRegistry } from "./platformAgentAuth";
-import { PLATFORM_CAPABILITIES } from "./platformApi";
+import {
+  dispatchAgentBuild,
+  getAgentBuildArtifacts,
+  getAgentBuildStatus,
+  PLATFORM_CAPABILITIES,
+} from "./platformApi";
 
 const REPOSITORY = "greentube83-jpg/Emulator-";
 const WORKFLOW_FILE = "android-apk.yml";
@@ -53,6 +58,13 @@ function jsonToolResult(value: unknown) {
   return { content: [{ type: "text" as const, text: JSON.stringify(value) }] };
 }
 
+function apiToolResult(status: number, body: Record<string, unknown>) {
+  return {
+    ...jsonToolResult(body),
+    ...(status >= 400 ? { isError: true } : {}),
+  };
+}
+
 function rejectUnauthenticated(req: Request, res: Response): boolean {
   const registry = parseAgentRegistry(process.env.PLATFORM_AGENT_TOKENS_JSON);
   if (!registry) {
@@ -92,7 +104,43 @@ export function registerPlatformMcp(app: Express) {
       async () => jsonToolResult(PLATFORM_CAPABILITIES),
     );
 
+    if (identity.scopes.includes("build:dispatch")) {
+      server.registerTool(
+        "platform_dispatch_build",
+        {
+          description:
+            "Dispatch an allowlisted Gradle build through GitHub Actions. Acceptance means only that GitHub accepted the request; it does not mean the build or runtime tests passed.",
+          inputSchema: z.object({
+            repository: z.string(),
+            ref: z.string(),
+            gradleTasks: z.string(),
+          }),
+        },
+        async ({ repository, ref, gradleTasks }) => {
+          const result = await dispatchAgentBuild({
+            repository,
+            ref,
+            gradleTasks,
+          });
+          return apiToolResult(result.status, result.body);
+        },
+      );
+    }
+
     if (identity.scopes.includes("build:read")) {
+      server.registerTool(
+        "platform_build_status",
+        {
+          description:
+            "Look up the exact GitHub Actions build associated with a previously returned requestId. An unknown/not-yet-visible run returns an explicit error rather than a fabricated queued result.",
+          inputSchema: z.object({ requestId: z.string().uuid() }),
+        },
+        async ({ requestId }) => {
+          const result = await getAgentBuildStatus(requestId);
+          return apiToolResult(result.status, result.body);
+        },
+      );
+
       server.registerTool(
         "platform_latest_build",
         {
@@ -106,6 +154,21 @@ export function registerPlatformMcp(app: Express) {
           } catch {
             return jsonToolResult({ error: "github_status_unavailable" });
           }
+        },
+      );
+    }
+
+    if (identity.scopes.includes("artifacts:read")) {
+      server.registerTool(
+        "platform_build_artifacts",
+        {
+          description:
+            "Read artifact metadata for the exact build request. Artifact bytes are not proxied; returned metadata does not grant a GitHub download authorization.",
+          inputSchema: z.object({ requestId: z.string().uuid() }),
+        },
+        async ({ requestId }) => {
+          const result = await getAgentBuildArtifacts(requestId);
+          return apiToolResult(result.status, result.body);
         },
       );
     }

@@ -1,6 +1,6 @@
 # PROJECT_STATUS.md — Emulator- Android Engineering Platform
 
-**Snapshot:** commit `12eef676a0587d9d07541c3727d5643d880a938c` on `main`, pushed to the public repository. This is a partial engineering platform, not the production autonomous system in the master specification.
+**Branch:** [`main` and its current HEAD](https://github.com/greentube83-jpg/Emulator-/tree/main). This is a partial engineering platform, not the production autonomous system in the master specification; current implementation and verification boundaries are recorded below.
 
 ## Evidence status
 
@@ -22,8 +22,8 @@ Only the specification's allowed status labels are used below.
 ## Recent evidence
 
 - [Run 9](https://github.com/greentube83-jpg/Emulator-/actions/runs/48896133719), commit `cb251c3`: debug APK build succeeded, but the emulator smoke-test step failed with `Timeout waiting for emulator to boot`; the run returned zero artifacts.
-- [Run 11](https://github.com/greentube83-jpg/Emulator-/actions/runs/48932166924), commit `12eef67`: triggered by the MCP commit. Its state was still in progress at the time of this snapshot; no outcome is inferred.
-- The current unpushed workflow candidate adds the upstream Android Emulator Runner's documented KVM udev setup. It has not yet been shown to solve the boot failure; only a passing exact-commit run with install/launch and evidence artifacts can establish that.
+- [Run 11](https://github.com/greentube83-jpg/Emulator-/actions/runs/48932166924), commit `12eef67`: it was still in progress at the 2026-12-12 04:50 UTC status check; no outcome is inferred here.
+- [Run 12](https://github.com/greentube83-jpg/Emulator-/actions/runs/48933045613), commit `dfd16cf`: pending at the 2026-12-12 04:51 UTC status check. Commit `dfd16cf` adds the upstream-documented KVM udev setup and preserves the already-running run 11; it has not yet been shown to solve the boot failure. A later push may supersede this queued run; check the live Actions page for the current run. Only a passing exact-commit run with install/launch and evidence artifacts can establish that.
 
 ## References and handover
 

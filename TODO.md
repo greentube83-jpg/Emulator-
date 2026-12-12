@@ -48,9 +48,9 @@ Statuses describe only work present in the repository. A CI build passing is not
 
 - Run 8 (`5db6161`) built the debug APK but failed because the hosted emulator timed out while booting; install/launch did not execute.
 - [Run 9](https://github.com/greentube83-jpg/Emulator-/actions/runs/48896133719) (`cb251c3`) adds a 20-minute emulator boot timeout and more CPU/RAM; GitHub's check annotation identifies `Timeout waiting for emulator to boot`, and the artifact API returned zero artifacts. Install/launch did not pass.
-- Run 11 is currently running for commit `12eef676`; see [GitHub Actions run 11](https://github.com/greentube83-jpg/Emulator-/actions/runs/48932166924) for its eventual result. No result is inferred while it is in progress.
-- The current local workflow candidate adds the upstream-documented KVM udev setup used by the [Android Emulator Runner](https://github.com/ReactiveCircus/android-emulator-runner/blob/main/README.md#usage--examples); this hardening has not been pushed while run 11 is in progress.
-- The generic external-project workflow's multiline Gradle-task example was found to be invalid YAML and is corrected locally; rerun workflow validation before treating that correction as delivered.
+- [Run 11](https://github.com/greentube83-jpg/Emulator-/actions/runs/48932166924) for commit `12eef676` was still in progress at the 2026-12-12 04:50 UTC check; no result is inferred.
+- [Run 12](https://github.com/greentube83-jpg/Emulator-/actions/runs/48933045613) for commit `dfd16cf` was pending at the 2026-12-12 04:51 UTC check. That pushed commit adds the upstream-documented KVM udev setup used by the [Android Emulator Runner](https://github.com/ReactiveCircus/android-emulator-runner/blob/main/README.md#usage--examples); later pushes may supersede this queued run, so use the live Actions page for current status. Success is not claimed until the emulator boots, installs/launches the APK, and uploads evidence.
+- The generic external-project workflow's multiline Gradle-task YAML was corrected; targeted Prettier parsing passes, but its GitHub runtime behavior has not been independently exercised.
 
 ## Preserved sample app
 

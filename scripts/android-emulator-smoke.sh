@@ -304,11 +304,14 @@ tap_ui_node "window.xml" "Sample Test"
 sleep 3
 dump_hierarchy "benchmark-ready.xml"
 grep -q "FRAMECHECK" "$RESULTS_DIR/benchmark-ready.xml"
-grep -q "START FULL SUITE" "$RESULTS_DIR/benchmark-ready.xml"
+adb shell input swipe 540 1580 540 620 500
+sleep 2
+dump_hierarchy "benchmark-start.xml"
+grep -q "START FULL SUITE" "$RESULTS_DIR/benchmark-start.xml"
 benchmark_navigation_ok=true
 
 phase="full-benchmark-run"
-tap_ui_node "benchmark-ready.xml" "START FULL SUITE"
+tap_ui_node "benchmark-start.xml" "START FULL SUITE"
 sleep 20
 dump_hierarchy "benchmark-complete.xml"
 adb shell screencap -p /sdcard/framecheck-benchmark-complete.png
@@ -325,6 +328,8 @@ sleep 4
 dump_hierarchy "post-restart-window.xml"
 tap_ui_node "post-restart-window.xml" "Sample Test"
 sleep 4
+adb shell input swipe 540 1580 540 620 500
+sleep 2
 dump_hierarchy "benchmark-restart.xml"
 python3 - "$RESULTS_DIR/benchmark-restart.xml" <<'PY'
 import re

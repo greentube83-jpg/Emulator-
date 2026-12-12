@@ -1,39 +1,41 @@
-# Emulator- — Autonomous Android Engineering Platform (MVP)
+# Emulator- — Android Engineering Platform (incomplete MVP)
 
-Emulator- is being developed as an agent-accessible Android build and test platform. The first functioning milestone is a GitHub Actions pipeline that runs TypeScript checks, unit tests and lint, builds the Android APK, installs and launches it on a hosted Android Emulator, checks that the process remains alive, and uploads emulator evidence (UI hierarchy, activity state, screenshot and logcat) with the test result.
+Emulator- is an in-progress Android build and test platform. **It is not the autonomous production system described in the specification.** The status below distinguishes code paths from operational proof; a configured workflow is not a passed test.
 
-## Current implementation status
+## Current evidence-based status
 
-| Capability | Status | Evidence / limitation |
-|---|---|---|
-| GitHub Actions APK build | Implemented | `./gradlew assembleDebug`; APK artifact is retained for 14 days. |
-| Hosted Android Emulator smoke test | Implemented in CI workflow | Installs and launches the actual APK on an API 35 x86_64 Android Emulator; checks foreground activity and crash/ANR log patterns; saves screenshot and logs. |
-| Static checks and unit tests | Implemented in CI workflow | `pnpm check`, `pnpm test`, and `pnpm lint` run before native build. |
-| Mobile engineering dashboard | Implemented | Shows the latest public Actions run directly from GitHub's read-only API and links to the run/repository. |
-| REST capability/status API | Read-only partial | `GET /api/platform/v1/capabilities` and `GET /api/platform/v1/builds/latest`; no build dispatch endpoint or agent auth yet. |
-| MCP server and capability discovery | Not implemented | No agent MCP transport or registered agent credentials yet. |
-| Persistent task/job database and webhooks | Not implemented | GitHub Actions currently owns execution state and retention. |
-| Interactive UI automation, regression exploration, screenshots and log retrieval API | Partial | CI captures launch evidence only; it does not yet navigate screens or expose a remote control API. |
-| Physical-device verification | Not performed | GitHub's hosted Android Emulator is not a Samsung S24 and cannot verify Samsung-specific GPU, thermal, camera, battery, or display behavior. |
+| Capability                             | Status                        | Evidence / limitation                                                                                                                                                                                                                                             |
+| -------------------------------------- | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Platform debug APK build               | PARTIAL                       | GitHub Actions successfully built the APK for commit `5db6161`; latest build outcome must be checked in Actions.                                                                                                                                                  |
+| Hosted Android Emulator install/launch | BLOCKED / UNVERIFIED          | Run 8 failed with `Timeout waiting for emulator to boot`; run 9 with a longer timeout is also marked failed. Its exact failing step could not be retrieved after the public API rate limit. No successful runtime evidence is currently claimed.                  |
+| TypeScript, unit tests, lint           | REAL + VERIFIED locally       | Latest local run passed `pnpm check`, 39 tests passed with 1 skipped, `pnpm lint`, and `git diff --check` after the scoped agent API changes.                                                                                                                     |
+| Agent bearer authentication            | PARTIAL, code implemented     | SHA-256 token-hash registry, constant-time digest comparison, and named scopes are implemented. No production token registry is configured here; registration UI, durable sessions, distributed revocation, audit sink, and distributed rate limiting are absent. |
+| Agent build dispatch/status            | CONDITIONAL, code implemented | Requires `PLATFORM_AGENT_TOKENS_JSON`, `PLATFORM_GITHUB_ACTIONS_TOKEN`, and `PLATFORM_ALLOWED_REPOSITORIES`. No such live server configuration is present in this repository checkout, so end-to-end dispatch is not verified.                                    |
+| Agent artifact metadata                | CONDITIONAL, metadata only    | Requires configured credentials. Artifact byte download/proxy is not implemented.                                                                                                                                                                                 |
+| Generic external Android build         | PARTIAL                       | Manually dispatched workflow supports public GitHub repositories, selected ref, and Gradle task names; handles a Gradle wrapper and records source commit/checksum metadata. It does not edit/repair code or install/test external APKs.                          |
+| MCP interface                          | MISSING                       | No MCP server transport/tools are implemented.                                                                                                                                                                                                                    |
+| Persistent job database/webhooks       | MISSING/PARTIAL               | GitHub Actions retains workflow run state; no platform-owned durable orchestration, cancellation, webhook delivery, or agent coordination exists.                                                                                                                 |
+| Remote UI/runtime exploration          | MISSING                       | No interactive emulator control, app exploration, regression generation, screen streaming, or remote interaction API.                                                                                                                                             |
+| Signed release and publication         | MISSING                       | No managed signing key, approval policy, release build, or publishing pipeline is configured.                                                                                                                                                                     |
+| Physical Galaxy S24 verification       | MISSING                       | No S24 is connected. Emulator or web runs are not handset verification.                                                                                                                                                                                           |
 
-The former FrameCheck benchmark remains in the app as the first sample target. Its 120 Hz/S24 specifications are reference targets only; an Android Emulator run must never be represented as a physical Galaxy S24 test.
+See [Agent API setup and contract](docs-agent-api.md), [generic build pipeline guide](docs-external-android-pipeline.md), and [TODO roadmap](TODO.md). The app's FrameCheck tab remains a sample workload, not an emulator or cross-app controller.
 
-The S24 reference panel lists the requested target specifications: 6.2-inch Dynamic LTPO AMOLED 2X display, 1080 × 2340 resolution, adaptive 1–120 Hz, up to 2,600 nits and HDR10+; Exynos 2400 (4 nm), 10-core CPU, Xclipse 940 GPU and 8 GB RAM (Australia/international variant); 4,000 mAh battery; 50 MP main, 12 MP ultra-wide and 10 MP 3× telephoto rear cameras; and up to seven years of OS updates. These are reference specifications, not an emulation: FrameCheck cannot change another phone's panel, chipset, memory, battery, cameras or update support. Benchmark values come from the hardware on which the app is actually running.
+## Run the project
 
-## Build and run the CI smoke test
+Install with `pnpm install --frozen-lockfile`; run `pnpm check`, `pnpm test`, and `pnpm lint`. The platform repository workflow on GitHub builds the Expo Android debug APK and attempts an API 35 x86_64 emulator smoke test. Inspect [GitHub Actions](https://github.com/greentube83-jpg/Emulator-/actions) for the run tied to the exact commit. Only a completed successful run with the install/launch step and uploaded evidence can verify that smoke test.
 
-The workflow runs on pushes to `main`, pull requests, or manual `workflow_dispatch`. In GitHub, open **Actions → Android Build and Emulator Smoke Test** to inspect the job. Successful runs produce `android-debug-apk-<run-id>` and `android-emulator-evidence-<run-id>` artifacts. To reproduce the build locally, install dependencies with `pnpm install --frozen-lockfile`, run `pnpm check`, `pnpm test`, `pnpm lint`, then `npx expo prebuild --platform android` and `cd android && ./gradlew assembleDebug`.
+The external build workflow is manually dispatched through **Actions → External Android Project Pipeline**. It builds/test tasks and records APK/AAB metadata for public GitHub projects. Its `emulator_smoke` option currently does not perform runtime install/UI interaction; the workflow says this explicitly and must not be reported as runtime verification.
 
-The workflow is intended to provide machine-generated evidence rather than claim complete QA. Its current emulator test verifies install and startup, waits 30 seconds, checks process/foreground state, looks for crash or ANR log markers, and records a screenshot and UI hierarchy. A passing smoke test does not prove all functions work.
+## S24 reference versus measurement
 
-## Reading the results
+The FrameCheck profile retains the requested Galaxy S24 reference: 6.2-inch 1080 × 2340 adaptive 1–120 Hz display, Exynos 2400/Xclipse 940 (international variant), and 8 GB RAM. These are reference targets only. This application cannot replace a device's display, chipset, battery, cameras, thermal behavior, or OS-update support. No S24 hardware result is claimed without evidence captured on an attached S24.
 
-The legacy FrameCheck FPS and frame-time values are app-level `requestAnimationFrame` intervals while its own GL workload is active. They are not hardware GPU timestamp counters, and they do not guarantee that Android's display is currently operating at 120 Hz. The 120 Hz value is the comparison target, not a claim about the active display mode. On an S24, detected renderer and handset measurements are shown separately from the reference specification card. Match refresh mode, brightness, temperature, battery/power mode, foreground state, and background workload when comparing runs. Galaxy S24 silicon varies by market, so the app reports the renderer detected on the current handset and does not assign an invented S24 score.
+## Next engineering milestones
 
-The Android app can profile only the scenes it renders itself. Android's app sandbox prevents it from automatically opening, inspecting, recording, or measuring unrelated apps. Testing another app requires that app's own test build/instrumentation or a separately authorized Android accessibility/test harness. Web Preview is for checking the interface and is not a handset benchmark.
-
-## Architecture and next milestones
-
-The Android app and Express server use the Expo/React Native stack. GitHub Actions currently performs CI builds and hosted emulator smoke tests; workflow logs and uploaded artifacts are the evidence source. The phone dashboard reads public workflow status but does not dispatch a build. Next milestones are an authenticated, scoped REST agent API; persistent task records; GitHub workflow dispatch/status integration using repository-scoped secrets; a remote MCP server with authorized build/test tools; and expanded UI Automator/Espresso or Appium regression tests. No external agent endpoint or fake control is advertised until it is implemented and authenticated.
-
-Current implementation is tracked on `main`. Emulator artifacts and test evidence must identify their source commit; a hosted emulator result is never physical-device verification.
+1. Complete and verify a hosted emulator boot, APK install, launch, process check, crash/ANR scan, and evidence artifact on the exact source commit.
+2. Configure agent secrets in a real HTTPS deployment and prove scoped workflow dispatch/status end to end against an allowlisted test repository.
+3. Implement authenticated artifact-byte downloads, audit logging, persistent agent sessions/tasks, and distributed rate limiting.
+4. Add MCP tools that call only fully implemented and authorized APIs.
+5. Build safe interactive emulator UI automation and evidence retrieval beyond startup.
+6. Add isolated change workspaces/PR workflows, repair loops, signed release approvals/publication, and optional authorized physical-device testing.

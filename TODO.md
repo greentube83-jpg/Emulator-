@@ -7,9 +7,9 @@ Statuses describe only work present in the repository. A CI build passing is not
 - [x] GitHub Actions workflow builds the Android debug APK.
 - [x] TypeScript checks, unit tests, and lint run before APK generation.
 - [x] Workflow targets an Android Emulator with x86_64 APK support.
-- [x] Emulator job installs/launches the APK, waits for process/foreground state, and scans logcat for basic crash/ANR patterns.
-- [x] CI uploads APK and evidence artifacts with run-specific names.
-- [ ] Verify the emulator workflow itself completes successfully after this workflow revision; do not mark it done until GitHub reports success and evidence artifacts exist.
+- [x] Workflow contains an install/launch/process/logcat/evidence step.
+- [ ] Verify that step completes on a hosted emulator after boot-timeout remediation; runs 8 and 9 are both failed, and run 8's failure was emulator boot timeout.
+- [ ] Verify a real APK and evidence artifact exist for a successful exact-commit run; run 8 produced neither.
 
 ## Milestone 2 — Operator and discovery surfaces
 
@@ -21,11 +21,13 @@ Statuses describe only work present in the repository. A CI build passing is not
 
 ## Milestone 3 — Authenticated external-agent control
 
-- [ ] Scoped agent identities and revocable credentials with hashed-at-rest token storage.
-- [ ] REST API to dispatch authorized build/test workflows, inspect status, and retrieve evidence.
+- [x] Static hashed bearer-token registry, constant-time digest matching, and per-token named scopes in API code.
+- [ ] Production agent registration/session database, credential lifecycle/revocation, audit logging, and rate limits.
+- [x] REST API code for allowlisted GitHub workflow dispatch, run status, and artifact metadata; requires server-side secrets and has not been end-to-end verified.
+- [ ] Authenticated artifact-byte download and evidence retrieval.
 - [ ] Persistent job/task records and event/webhook lifecycle updates.
 - [ ] Rate limiting, audit log, branch allowlist, bounded artifact access, and request validation.
-- [ ] Documented API schema, examples, and an external agent integration guide.
+- [x] API setup/contract/examples documented in `docs-agent-api.md` (contract remains limited to current endpoints).
 
 ## Milestone 4 — MCP and interactive QA
 
@@ -41,6 +43,12 @@ Statuses describe only work present in the repository. A CI build passing is not
 - [ ] Human approval gate before public release publication.
 - [ ] Optional authorized physical-device bridge for ADB and handset-specific results.
 - [ ] Explicit evidence labels for emulator-only and actual physical-device results.
+
+## Last known verification
+
+- Run 8 (`5db6161`) built the debug APK but failed because the hosted emulator timed out while booting; install/launch did not execute.
+- Run 9 (`cb251c3`) adds a 20-minute emulator boot timeout and more CPU/RAM; GitHub now reports the run failed. The public API rate limit prevented retrieving its failing step and artifact list; do not infer that install/launch passed.
+- The generic external-project workflow's multiline Gradle-task example was found to be invalid YAML and is corrected locally; rerun workflow validation before treating that correction as delivered.
 
 ## Preserved sample app
 

@@ -13,6 +13,8 @@ activity_ok=false
 hierarchy_ok=false
 screenshot_ok=false
 crash_scan_ok=false
+startup_surface_ok=false
+failure_reason=""
 
 write_report() {
   local status="$1"
@@ -30,6 +32,8 @@ write_report() {
     REPORT_HIERARCHY_OK="$hierarchy_ok" \
     REPORT_SCREENSHOT_OK="$screenshot_ok" \
     REPORT_CRASH_SCAN_OK="$crash_scan_ok" \
+    REPORT_STARTUP_SURFACE_OK="$startup_surface_ok" \
+    REPORT_FAILURE_REASON="$failure_reason" \
     python3 - <<'PY'
 import hashlib
 import json
@@ -63,9 +67,10 @@ report = {
     "status": os.environ["REPORT_STATUS"],
     "testOutcome": os.environ["REPORT_TEST_OUTCOME"],
     "testKind": "install-launch-smoke-only",
-    "scope": "install, launch, process, foreground activity, UI hierarchy, screenshot, and crash/ANR scan",
+    "scope": "install, launch, process, foreground activity, UI hierarchy, screenshot, crash/ANR scan, and startup error-surface detection",
     "phase": os.environ["REPORT_PHASE"],
     "exitCode": int(os.environ["REPORT_EXIT_CODE"]),
+    "failureReason": os.environ.get("REPORT_FAILURE_REASON") or None,
     "capturedAt": datetime.now(timezone.utc).isoformat(),
     "runId": os.environ.get("GITHUB_RUN_ID"),
     "runAttempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
@@ -85,6 +90,7 @@ report = {
         "uiHierarchyCaptured": bool_env("REPORT_HIERARCHY_OK"),
         "screenshotCaptured": bool_env("REPORT_SCREENSHOT_OK"),
         "noCrashOrAnrPatternInCapturedLogcat": bool_env("REPORT_CRASH_SCAN_OK"),
+        "applicationStartupSurfaceValid": bool_env("REPORT_STARTUP_SURFACE_OK"),
     },
     "artifacts": {
         "apkSha256": (read("apk.sha256") or "").split()[0] or None,
@@ -106,11 +112,15 @@ PY
 on_error() {
   local exit_code="$?"
   trap - ERR
+  if [[ -z "$failure_reason" ]]; then
+    failure_reason="Command failed during phase '$phase' (exit code $exit_code)"
+  fi
   local status="PARTIAL"
   case "$phase" in
     bootstrap|emulator-metadata|apk-checksum|install) status="BLOCKED" ;;
   esac
   write_report "$status" "$exit_code" "FAILED"
+  printf 'Smoke test failed during phase %s: %s\n' "$phase" "$failure_reason" > "$RESULTS_DIR/result.txt"
   exit "$exit_code"
 }
 trap on_error ERR
@@ -123,6 +133,7 @@ adb shell getprop ro.product.model > "$RESULTS_DIR/device-model.txt"
 adb shell wm size > "$RESULTS_DIR/screen-size.txt"
 adb shell wm density > "$RESULTS_DIR/screen-density.txt"
 if [[ "$(cat "$RESULTS_DIR/boot-completed.txt")" != "1" ]]; then
+  failure_reason="Android emulator sys.boot_completed was not 1"
   echo "Emulator boot_completed was not 1" >&2
   false
 fi
@@ -171,10 +182,19 @@ screenshot_ok=true
 phase="crash-anr-scan"
 adb logcat -d -v threadtime > "$RESULTS_DIR/logcat.txt"
 if grep -E "FATAL EXCEPTION|ANR in |Fatal signal" "$RESULTS_DIR/logcat.txt"; then
+  failure_reason="Crash or ANR pattern found in captured logcat"
   echo "Crash or ANR pattern found in captured logcat" >&2
   false
 fi
 crash_scan_ok=true
+
+phase="application-content-check"
+if grep -Eiq "Unable to load script|Make sure you.re running Metro|The development server returned response error|rn_redbox_|ReactNativeJS.*(Error|TypeError|ReferenceError)" "$RESULTS_DIR/window.xml" "$RESULTS_DIR/logcat.txt"; then
+  failure_reason="Fatal application startup error or React Native redbox detected in captured UI hierarchy or logcat"
+  echo "$failure_reason" >&2
+  false
+fi
+startup_surface_ok=true
 
 phase="complete"
 write_report "REAL + VERIFIED" "0" "PASSED"

@@ -52,6 +52,9 @@ jobs:
       - name: Generate Android native project
         run: CI=1 npx expo prebuild --platform android --no-install --non-interactive
 
+      - name: Prepare self-contained debug APK
+        run: python3 scripts/prepare-android-smoke-build.py android/app/build.gradle
+
       - name: Read Android application id
         run: |
           APP_ID="$(npx expo config --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).android.package))')"

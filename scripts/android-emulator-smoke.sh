@@ -17,6 +17,7 @@ startup_surface_ok=false
 benchmark_navigation_ok=false
 benchmark_run_ok=false
 persistence_restart_ok=false
+telemetry_capture_ok=false
 failure_reason=""
 
 write_report() {
@@ -39,6 +40,7 @@ write_report() {
     REPORT_BENCHMARK_NAVIGATION_OK="$benchmark_navigation_ok" \
     REPORT_BENCHMARK_RUN_OK="$benchmark_run_ok" \
     REPORT_PERSISTENCE_RESTART_OK="$persistence_restart_ok" \
+    REPORT_TELEMETRY_CAPTURE_OK="$telemetry_capture_ok" \
     REPORT_FAILURE_REASON="$failure_reason" \
     python3 - <<'PY'
 import hashlib
@@ -87,7 +89,9 @@ report = {
         "model": read("device-model.txt"),
         "bootCompleted": read("boot-completed.txt"),
         "screenSize": read("screen-size.txt"),
-        "screenDensity": read("screen-density.txt"),
+    "screenDensity": read("screen-density.txt"),
+        "renderer": read("renderer.txt"),
+        "openglVersion": read("opengl-version.txt"),
     },
     "checks": {
         "apkInstalled": bool_env("REPORT_INSTALL_OK"),
@@ -100,6 +104,7 @@ report = {
         "sampleTestTabNavigation": bool_env("REPORT_BENCHMARK_NAVIGATION_OK"),
         "fullBenchmarkCompletedWithSamples": bool_env("REPORT_BENCHMARK_RUN_OK"),
         "benchmarkReportReloadedAfterRestart": bool_env("REPORT_PERSISTENCE_RESTART_OK"),
+        "androidTelemetryCaptured": bool_env("REPORT_TELEMETRY_CAPTURE_OK"),
     },
     "artifacts": {
         "apkSha256": (read("apk.sha256") or "").split()[0] or None,
@@ -112,6 +117,10 @@ report = {
         "benchmarkCompleteScreenshotSha256": digest("benchmark-complete.png"),
         "benchmarkRestartUiSha256": digest("benchmark-restart.xml"),
         "benchmarkRestartScreenshotSha256": digest("benchmark-restart.png"),
+        "gfxinfoFrameStatsSha256": digest("gfxinfo-framestats.txt"),
+        "meminfoSha256": digest("meminfo.txt"),
+        "thermalServiceSha256": digest("thermalservice.txt"),
+        "gpuInfoSha256": digest("gpu-info.txt"),
         "logcatSha256": digest("logcat.txt"),
     },
     "limitations": [
@@ -207,6 +216,28 @@ if len(counts) != 3 or any(value <= 0 for value in counts):
     raise SystemExit(f"Expected three measured 5-second stages with samples; got {counts}")
 print(f"Completed benchmark verified with frame counts: {counts}")
 PY
+}
+
+capture_android_telemetry() {
+  phase="android-telemetry"
+  adb shell dumpsys gfxinfo "$APP_ID" framestats > "$RESULTS_DIR/gfxinfo-framestats.txt"
+  adb shell dumpsys meminfo "$APP_ID" > "$RESULTS_DIR/meminfo.txt"
+  adb shell dumpsys thermalservice > "$RESULTS_DIR/thermalservice.txt"
+  {
+    echo "# getprop ro.hardware.egl"
+    adb shell getprop ro.hardware.egl
+    echo "# dumpsys SurfaceFlinger GLES/OpenGL lines"
+    adb shell dumpsys SurfaceFlinger | grep -Eim 20 "GLES|OpenGL|RenderEngine|EGL" || true
+  } | tee "$RESULTS_DIR/gpu-info.txt" >/dev/null
+  adb shell dumpsys SurfaceFlinger | grep -Eim 1 "GLES|OpenGL|RenderEngine|EGL" > "$RESULTS_DIR/renderer.txt" || true
+  adb shell getprop ro.opengles.version > "$RESULTS_DIR/opengl-version.txt"
+
+  test -s "$RESULTS_DIR/gfxinfo-framestats.txt"
+  test -s "$RESULTS_DIR/meminfo.txt"
+  test -s "$RESULTS_DIR/thermalservice.txt"
+  test -s "$RESULTS_DIR/gpu-info.txt"
+  test -s "$RESULTS_DIR/opengl-version.txt"
+  telemetry_capture_ok=true
 }
 
 phase="emulator-metadata"
@@ -316,6 +347,8 @@ adb shell screencap -p /sdcard/framecheck-benchmark-restart.png
 adb pull /sdcard/framecheck-benchmark-restart.png "$RESULTS_DIR/benchmark-restart.png" >/dev/null
 test -s "$RESULTS_DIR/benchmark-restart.png"
 persistence_restart_ok=true
+
+capture_android_telemetry
 
 phase="crash-anr-scan"
 adb logcat -d -v threadtime > "$RESULTS_DIR/logcat.txt"

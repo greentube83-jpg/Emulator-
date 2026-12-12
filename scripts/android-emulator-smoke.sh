@@ -278,6 +278,16 @@ phase="ui-hierarchy"
 dump_hierarchy "window.xml"
 hierarchy_ok=true
 
+# A cold GitHub-hosted emulator can briefly show Android's system "Wait / Close
+# app" dialog while React Native finishes its first WebView/font initialization.
+# Prefer waiting for the app to recover over treating that transient dialog as
+# the application's startup surface.
+if grep -q 'text="Wait"' "$RESULTS_DIR/window.xml"; then
+  tap_ui_node "window.xml" "Wait"
+  sleep 20
+  dump_hierarchy "window.xml"
+fi
+
 phase="screenshot"
 adb shell screencap -p /sdcard/app-startup.png
 adb pull /sdcard/app-startup.png "$RESULTS_DIR/startup.png" >/dev/null

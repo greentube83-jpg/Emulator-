@@ -9,6 +9,7 @@ import {
 } from "./platformAgentAuth";
 import {
   dispatchAgentBuild,
+  getAgentBuildAudit,
   getAgentBuildArtifacts,
   getAgentBuildStatus,
   PLATFORM_CAPABILITIES,
@@ -167,6 +168,19 @@ export function registerPlatformMcp(app: Express) {
           } catch {
             return jsonToolResult({ error: "github_status_unavailable" });
           }
+        },
+      );
+
+      server.registerTool(
+        "platform_build_audit",
+        {
+          description:
+            "Read append-only, agent-owned lifecycle audit events for a build request. Audit history records platform-observed actions; it does not prove that a build, emulator, release, or physical-device test passed.",
+          inputSchema: z.object({ requestId: z.string().uuid() }),
+        },
+        async ({ requestId }) => {
+          const result = await getAgentBuildAudit(requestId, identity.agentId);
+          return apiToolResult(result.status, result.body);
         },
       );
     }

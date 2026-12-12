@@ -20,13 +20,17 @@ databaseDescribe("platform agent build task store (real MySQL)", () => {
 
   afterAll(async () => {
     const { closeDb, getDb } = await import("../server/db");
-    const { platformAgentBuildTasks } = await import("../drizzle/schema");
+    const { platformAgentAuditEvents, platformAgentBuildTasks } =
+      await import("../drizzle/schema");
     try {
       const db = await getDb();
       if (db) {
         await db
           .delete(platformAgentBuildTasks)
           .where(eq(platformAgentBuildTasks.requestId, requestId));
+        await db
+          .delete(platformAgentAuditEvents)
+          .where(eq(platformAgentAuditEvents.requestId, requestId));
       }
     } finally {
       await closeDb();
@@ -60,6 +64,20 @@ databaseDescribe("platform agent build task store (real MySQL)", () => {
     expect(
       await store.getAgentBuildTaskForAgent(requestId, "unrelated-agent"),
     ).toBeNull();
+    const createdAudit = await store.listAgentAuditEventsForAgent(
+      requestId,
+      ownerAgentId,
+    );
+    expect(createdAudit).toHaveLength(1);
+    expect(createdAudit[0]).toMatchObject({
+      requestId,
+      agentId: ownerAgentId,
+      action: "build.request.created",
+      outcome: "accepted",
+    });
+    expect(
+      await store.listAgentAuditEventsForAgent(requestId, "unrelated-agent"),
+    ).toHaveLength(0);
     // MariaDB's default test-database collation is case-insensitive; ownership
     // predicates must nevertheless preserve the exact authenticated identity.
     expect(
@@ -93,6 +111,11 @@ databaseDescribe("platform agent build task store (real MySQL)", () => {
       conclusion: "success",
       sourceCommit: "fc1cc284ebf446239c85aa8f61e7583b7d83e0bd",
     });
+    expect(
+      (await store.listAgentAuditEventsForAgent(requestId, ownerAgentId)).some(
+        (event) => event.action === "build.request.updated",
+      ),
+    ).toBe(true);
     expect(
       await store.getAgentBuildTaskForAgent(requestId, "unrelated-agent"),
     ).toBeNull();

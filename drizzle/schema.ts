@@ -75,3 +75,37 @@ export type PlatformAgentBuildTask =
   typeof platformAgentBuildTasks.$inferSelect;
 export type InsertPlatformAgentBuildTask =
   typeof platformAgentBuildTasks.$inferInsert;
+
+/** Append-only audit trail for agent-controlled build operations. */
+export const platformAgentAuditEvents = mysqlTable(
+  "platform_agent_audit_events",
+  {
+    id: varchar("id", { length: 36 }).primaryKey(),
+    agentId: varchar("agentId", { length: 80 }).notNull(),
+    requestId: varchar("requestId", { length: 36 }),
+    action: varchar("action", { length: 80 }).notNull(),
+    outcome: mysqlEnum("outcome", [
+      "accepted",
+      "rejected",
+      "failed",
+      "observed",
+    ]).notNull(),
+    details: text("details"),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+  },
+  (table) => [
+    index("platform_agent_audit_agent_created_idx").on(
+      table.agentId,
+      table.createdAt,
+    ),
+    index("platform_agent_audit_request_created_idx").on(
+      table.requestId,
+      table.createdAt,
+    ),
+  ],
+);
+
+export type PlatformAgentAuditEvent =
+  typeof platformAgentAuditEvents.$inferSelect;
+export type InsertPlatformAgentAuditEvent =
+  typeof platformAgentAuditEvents.$inferInsert;

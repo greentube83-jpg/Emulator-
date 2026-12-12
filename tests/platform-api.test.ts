@@ -14,6 +14,7 @@ import {
 const agentBuildStoreMocks = vi.hoisted(() => ({
   createAgentBuildTask: vi.fn(),
   getAgentBuildTaskForAgent: vi.fn(),
+  listAgentAuditEventsForAgent: vi.fn(),
   updateAgentBuildTask: vi.fn(),
 }));
 vi.mock("../server/_core/platformAgentBuildStore", () => agentBuildStoreMocks);
@@ -31,6 +32,7 @@ let baseUrl: string;
 beforeEach(() => {
   agentBuildStoreMocks.createAgentBuildTask.mockResolvedValue(undefined);
   agentBuildStoreMocks.getAgentBuildTaskForAgent.mockResolvedValue(null);
+  agentBuildStoreMocks.listAgentAuditEventsForAgent.mockResolvedValue([]);
   agentBuildStoreMocks.updateAgentBuildTask.mockResolvedValue(undefined);
 });
 
@@ -146,6 +148,57 @@ describe("agent build request validation", () => {
 });
 
 describe("authorized artifact download", () => {
+  it("returns agent-owned audit history through the build-read scope", async () => {
+    const agentToken = randomBytes(32).toString("hex");
+    const agentTokenHash = createHash("sha256")
+      .update(agentToken)
+      .digest("hex");
+    const priorRegistry = process.env.PLATFORM_AGENT_TOKENS_JSON;
+    process.env.PLATFORM_AGENT_TOKENS_JSON = JSON.stringify({
+      [agentTokenHash]: {
+        agentId: "audit-read-test",
+        scopes: ["build:read"],
+      },
+    });
+    const requestId = "8eb7054e-f927-43b9-a722-37cc5d712b12";
+    agentBuildStoreMocks.listAgentAuditEventsForAgent.mockResolvedValueOnce([
+      {
+        id: "audit-event-1",
+        requestId,
+        agentId: "audit-read-test",
+        action: "build.request.created",
+        outcome: "accepted",
+        details: "{}",
+        createdAt: new Date("2026-12-12T05:07:00Z"),
+      },
+    ]);
+    try {
+      const response = await fetch(
+        `${baseUrl}/api/platform/v1/builds/${requestId}/audit`,
+        { headers: { Authorization: `Bearer ${agentToken}` } },
+      );
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        requestId,
+        events: [
+          {
+            id: "audit-event-1",
+            agentId: "audit-read-test",
+            action: "build.request.created",
+            outcome: "accepted",
+          },
+        ],
+      });
+      expect(
+        agentBuildStoreMocks.listAgentAuditEventsForAgent,
+      ).toHaveBeenCalledWith(requestId, "audit-read-test");
+    } finally {
+      if (priorRegistry === undefined)
+        delete process.env.PLATFORM_AGENT_TOKENS_JSON;
+      else process.env.PLATFORM_AGENT_TOKENS_JSON = priorRegistry;
+    }
+  });
+
   it("redirects only to a verified build artifact's short-lived HTTPS URL", async () => {
     const agentToken = randomBytes(32).toString("hex");
     const agentTokenHash = createHash("sha256")

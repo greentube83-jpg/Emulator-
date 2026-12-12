@@ -4,6 +4,7 @@ import { requireAgentScope, type AgentIdentity } from "./platformAgentAuth";
 import {
   createAgentBuildTask,
   getAgentBuildTaskForAgent,
+  listAgentAuditEventsForAgent,
   updateAgentBuildTask,
   type AgentBuildTaskState,
 } from "./platformAgentBuildStore";
@@ -68,7 +69,7 @@ export const PLATFORM_CAPABILITIES = {
       id: "persistent-agent-jobs",
       status: "PARTIAL",
       description:
-        "MySQL-backed, agent-owned build request records persist dispatch inputs and lifecycle/run metadata. GitHub Actions remains the executor; durable queues/workers, cancellation, webhook delivery, and agent coordination are not implemented.",
+        "MySQL-backed, agent-owned build request records and append-only lifecycle audit events persist dispatch inputs and observed run metadata. GitHub Actions remains the executor; durable queues/workers, cancellation, webhook delivery, and agent coordination are not implemented.",
     },
     {
       id: "interactive-runtime-testing",
@@ -78,9 +79,9 @@ export const PLATFORM_CAPABILITIES = {
     },
     {
       id: "release-signing-and-publishing",
-      status: "MISSING",
+      status: "PARTIAL",
       description:
-        "No signing credentials, release approval flow, or publication integration is configured.",
+        "An approval-gated signed APK/AAB workflow and optional GitHub Release publication are implemented, but protected secrets, environment reviewers, and a hosted release run are not configured here.",
     },
     {
       id: "physical-device-verification",
@@ -424,6 +425,30 @@ export async function getAgentBuildStatus(
   }
 }
 
+export async function getAgentBuildAudit(
+  requestId: string,
+  agentId: string,
+): Promise<PlatformApiResult> {
+  if (!/^[0-9a-f-]{36}$/i.test(requestId))
+    return { status: 400, body: { error: "invalid_request_id" } };
+  try {
+    const events = await listAgentAuditEventsForAgent(requestId, agentId);
+    if (events.length === 0)
+      return { status: 404, body: { error: "build_request_not_found" } };
+    return {
+      status: 200,
+      body: {
+        requestId,
+        events,
+        evidenceBoundary:
+          "Audit events record platform-observed lifecycle actions; they do not by themselves prove a build, emulator, release, or physical-device test passed.",
+      },
+    };
+  } catch {
+    return { status: 503, body: { error: "agent_task_store_unavailable" } };
+  }
+}
+
 export async function getAgentBuildArtifacts(
   requestId: string,
   agentId: string,
@@ -690,6 +715,19 @@ export function registerPlatformApi(app: Express) {
     async (req, res) => {
       const identity = res.locals.agent as AgentIdentity;
       const result = await getAgentBuildArtifacts(
+        req.params.requestId,
+        identity.agentId,
+      );
+      res.status(result.status).json(result.body);
+    },
+  );
+
+  app.get(
+    "/api/platform/v1/builds/:requestId/audit",
+    requireAgentScope("build:read"),
+    async (req, res) => {
+      const identity = res.locals.agent as AgentIdentity;
+      const result = await getAgentBuildAudit(
         req.params.requestId,
         identity.agentId,
       );

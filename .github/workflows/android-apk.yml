@@ -68,6 +68,30 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
+      - name: Initialize non-success emulator evidence report
+        run: |
+          mkdir -p test-results
+          python3 - <<'PY'
+          import json, os
+          from datetime import datetime, timezone
+          report = {
+              "schemaVersion": 1,
+              "status": "BLOCKED",
+              "testOutcome": "NOT_STARTED",
+              "phase": "emulator_boot",
+              "testKind": "install-launch-smoke-only",
+              "capturedAt": datetime.now(timezone.utc).isoformat(),
+              "runId": os.environ.get("GITHUB_RUN_ID"),
+              "runAttempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
+              "sourceCommit": os.environ.get("GITHUB_SHA"),
+              "reason": "The emulator smoke script has not run. If the workflow fails before the script starts, inspect the emulator action logs; this is not an application pass or failure result.",
+              "limitations": ["Startup smoke only; not comprehensive functional QA.", "Emulator-only; not physical Galaxy S24 verification."],
+          }
+          with open("test-results/report.json", "w", encoding="utf-8") as stream:
+              json.dump(report, stream, indent=2)
+              stream.write("\n")
+          PY
+
       - name: Install, launch, and capture evidence on Android Emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -80,27 +104,7 @@ jobs:
           emulator-boot-timeout: 1200
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save -camera-back none
-          script: |
-            set -euo pipefail
-            mkdir -p test-results
-            APK="$GITHUB_WORKSPACE/android/app/build/outputs/apk/debug/app-debug.apk"
-            adb install -r "$APK"
-            adb logcat -c
-            adb shell monkey -p "$APP_ID" -c android.intent.category.LAUNCHER 1
-            sleep 30
-            adb shell pidof "$APP_ID" > test-results/app-pid.txt
-            adb shell dumpsys activity activities > test-results/activities.txt
-            adb shell uiautomator dump /sdcard/app-window.xml >/dev/null
-            adb pull /sdcard/app-window.xml test-results/window.xml >/dev/null
-            adb shell screencap -p /sdcard/app-startup.png
-            adb pull /sdcard/app-startup.png test-results/startup.png >/dev/null
-            adb logcat -d -v threadtime > test-results/logcat.txt
-            grep -q "$APP_ID" test-results/activities.txt
-            if grep -E "FATAL EXCEPTION|ANR in |Fatal signal" test-results/logcat.txt; then
-              echo "Crash or ANR pattern found in logcat"
-              exit 1
-            fi
-            echo "Install/launch smoke test passed on Android Emulator. This is emulator evidence only, not physical-device verification." | tee test-results/result.txt
+          script: bash scripts/android-emulator-smoke.sh
 
       - name: Upload emulator evidence
         if: always()

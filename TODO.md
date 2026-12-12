@@ -8,7 +8,8 @@ Statuses describe only work present in the repository. A CI build passing is not
 - [x] TypeScript checks, unit tests, and lint run before APK generation.
 - [x] Workflow targets an Android Emulator with x86_64 APK support.
 - [x] Workflow contains an install/launch/process/logcat/evidence step.
-- [ ] Verify that step completes on a hosted emulator after boot-timeout remediation; runs 8, 9 and 11 failed with `Timeout waiting for emulator to boot`. Run 16's explicit KVM setup had not yet completed at the latest check.
+- [x] Workflow prewrites a `BLOCKED` JSON report with `testOutcome: NOT_STARTED`; the started smoke script records device metadata, checks, and evidence hashes. Hosted execution is not yet verified; shell and embedded-Python syntax checks passed locally.
+- [ ] Verify that step completes on a hosted emulator after boot-timeout remediation; runs 8, 9 and 11 failed with `Timeout waiting for emulator to boot`. Run 16 remained in progress and run 17 pending at the 2026-12-12 05:27 UTC check.
 - [ ] Verify a real APK and evidence artifact exist for a successful exact-commit run; run 11's artifact API returned zero artifacts and its install/launch step did not pass.
 
 ## Milestone 2 — Operator and discovery surfaces
@@ -54,7 +55,8 @@ Statuses describe only work present in the repository. A CI build passing is not
 - [Run 9](https://github.com/greentube83-jpg/Emulator-/actions/runs/48896133719) (`cb251c3`) adds a 20-minute emulator boot timeout and more CPU/RAM; GitHub's check annotation identifies `Timeout waiting for emulator to boot`, and the artifact API returned zero artifacts. Install/launch did not pass.
 - [Run 11](https://github.com/greentube83-jpg/Emulator-/actions/runs/48932166924) for commit `12eef676` completed with failure: APK build passed, emulator boot timed out, ADB repeatedly reported `emulator-5554` not found, and the run artifact API returned zero artifacts.
 - Runs 12 through 15 were cancelled after later pushes superseded them. Their exact links are recorded in `PROJECT_STATUS.md`; the explicit KVM udev setup is present in the workflow but not yet verified as a boot fix.
-- [Run 16](https://github.com/greentube83-jpg/Emulator-/actions/runs/48934934832) for commit `d4cadc5` was in progress at 2026-12-12 05:19 UTC. Success is not claimed until the emulator boots, installs/launches the APK, and uploads evidence.
+- [Run 16](https://github.com/greentube83-jpg/Emulator-/actions/runs/48934934832) for commit `d4cadc5` remained in progress at 2026-12-12 05:27 UTC; APK build had started but KVM/emulator results were not yet available.
+- [Run 17](https://github.com/greentube83-jpg/Emulator-/actions/runs/48935596983) for commit `74718d8` was pending at 2026-12-12 05:27 UTC. Success is not claimed until the emulator boots, installs/launches the APK, and uploads evidence.
 - The generic external-project workflow's multiline Gradle-task YAML was corrected; targeted Prettier parsing passes, but its GitHub runtime behavior has not been independently exercised.
 
 ## Preserved sample app

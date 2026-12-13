@@ -110,9 +110,12 @@ report = {
         "benchmarkReadyUiSha256": digest("benchmark-ready.xml"),
         "navigationAttemptsSha256": digest("navigation-attempts.json"),
         "benchmarkCompleteUiSha256": digest("benchmark-complete.xml"),
+        "benchmarkStagesUiSha256": digest("benchmark-stages.xml"),
         "benchmarkErrorSha256": digest("benchmark-error.txt"),
         "benchmarkCompleteScreenshotSha256": digest("benchmark-complete.png"),
         "benchmarkRestartUiSha256": digest("benchmark-restart.xml"),
+        "benchmarkRestartStatusUiSha256": digest("benchmark-restart-status.xml"),
+        "benchmarkRestartStagesUiSha256": digest("benchmark-restart-stages.xml"),
         "restartNavigationAttemptsSha256": digest("navigation-restart-attempts.json"),
         "benchmarkRestartScreenshotSha256": digest("benchmark-restart.png"),
         "logcatSha256": digest("logcat.txt"),
@@ -266,31 +269,50 @@ PY
   return 1
 }
 
-assert_completed_benchmark() {
-  local hierarchy="$1"
-  python3 - "$RESULTS_DIR/$hierarchy" <<'PY'
-import re
+capture_report_status() {
+  local output="$1" marker="$2" test_id="${3:-}" attempt
+  for attempt in 1 2 3 4; do
+    if dump_hierarchy "$output" && python3 - "$RESULTS_DIR/$output" "$marker" "$test_id" <<'PY'
 import sys
 import xml.etree.ElementTree as ET
-
 root = ET.parse(sys.argv[1]).getroot()
-texts = list(dict.fromkeys(node.attrib.get(key, "") for node in root.iter("node") for key in ("text", "content-desc") if node.attrib.get(key, "")))
-joined = "\n".join(texts)
-required = [
-    "RUN COMPLETE",
-    "SAVED LOCALLY",
-    "GPU / render load",
-    "Animation smoothness",
-    "3D avatar scene",
-]
-missing = [label for label in required if label not in joined]
-if missing:
-    raise SystemExit(f"Benchmark UI is missing expected completed-report labels: {missing}")
-counts = [int(value.replace(",", "")) for value in re.findall(r"([0-9][0-9,]*) frame intervals\s*·\s*5s", joined)]
-if len(counts) != 3 or any(value <= 0 for value in counts):
-    raise SystemExit(f"Expected three measured 5-second stages with samples; got {counts}")
-print(f"Completed benchmark verified with frame counts: {counts}")
+texts = "\n".join(node.attrib.get(key, "") for node in root.iter("node") for key in ("text", "content-desc")).casefold()
+ids = {node.attrib.get("resource-id", "").split("/")[-1] for node in root.iter("node")}
+raise SystemExit(0 if sys.argv[2].casefold() in texts or (sys.argv[3] and sys.argv[3] in ids) else 1)
 PY
+    then
+      return 0
+    fi
+    scroll_down
+    sleep 1
+  done
+  return 1
+}
+
+capture_stage_rows() {
+  local output="$1" attempt
+  for attempt in 1 2 3 4; do
+    if dump_hierarchy "$output" && python3 - "$RESULTS_DIR/$output" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+root = ET.parse(sys.argv[1]).getroot()
+ids = {node.attrib.get("resource-id", "").split("/")[-1] for node in root.iter("node")}
+texts = "\n".join(node.attrib.get(key, "") for node in root.iter("node") for key in ("text", "content-desc")).casefold()
+required_ids = {"benchmark-stage-gpu", "benchmark-stage-motion", "benchmark-stage-avatar3d"}
+required_text = ("gpu / render load", "animation smoothness", "3d avatar scene")
+raise SystemExit(0 if required_ids <= ids or all(label in texts for label in required_text) else 1)
+PY
+    then
+      return 0
+    fi
+    scroll_down
+    sleep 1
+  done
+  return 1
+}
+
+assert_completed_benchmark() {
+  python3 scripts/benchmark_evidence.py --status complete "$@"
 }
 
 phase="emulator-metadata"
@@ -369,9 +391,15 @@ for attempt in 1 2 3 4; do
     button_tapped=true
     break
   fi
-  scroll_down
+  if ! scroll_down; then
+    failure_reason="Could not scroll to the START FULL SUITE button"
+    false
+  fi
   sleep 1
-  dump_hierarchy "benchmark-ready.xml"
+  if ! dump_hierarchy "benchmark-ready.xml"; then
+    failure_reason="Could not refresh the hierarchy while looking for START FULL SUITE"
+    false
+  fi
 done
 if [[ "$button_tapped" != true ]]; then
   failure_reason="START FULL SUITE button was not reachable; see benchmark-ready.xml"
@@ -391,10 +419,24 @@ else
   fi
   false
 fi
-adb shell screencap -p /sdcard/framecheck-benchmark-complete.png
-adb pull /sdcard/framecheck-benchmark-complete.png "$RESULTS_DIR/benchmark-complete.png" >/dev/null
-test -s "$RESULTS_DIR/benchmark-complete.png"
-assert_completed_benchmark "benchmark-complete.xml"
+if ! capture_stage_rows "benchmark-stages.xml"; then
+  failure_reason="Completed benchmark did not expose all three stage rows; see benchmark-stages.xml"
+  false
+fi
+if ! adb shell screencap -p /sdcard/framecheck-benchmark-complete.png; then
+  failure_reason="Could not capture the completed benchmark screenshot"
+  false
+fi
+if ! adb pull /sdcard/framecheck-benchmark-complete.png "$RESULTS_DIR/benchmark-complete.png" >/dev/null || [[ ! -s "$RESULTS_DIR/benchmark-complete.png" ]]; then
+  failure_reason="Could not pull the completed benchmark screenshot"
+  false
+fi
+if ! assertion_detail="$(assert_completed_benchmark "$RESULTS_DIR/benchmark-complete.xml" "$RESULTS_DIR/benchmark-stages.xml" 2>&1)"; then
+  failure_reason="Completed benchmark assertion failed: $assertion_detail"
+  echo "$failure_reason" >&2
+  false
+fi
+printf '%s\n' "$assertion_detail"
 benchmark_run_ok=true
 sleep 2
 
@@ -403,27 +445,24 @@ adb shell am force-stop "$APP_ID"
 adb shell monkey -p "$APP_ID" -c android.intent.category.LAUNCHER 1 | tee "$RESULTS_DIR/restart-launch.txt"
 sleep 4
 dump_hierarchy "post-restart-window.xml"
-if ! python3 scripts/ui_navigate.py --results-dir "$RESULTS_DIR" --label "Sample Test" --test-id "tab-sample-test" --ready "LAST REPORT" --output "benchmark-restart.xml" --attempts-file "navigation-restart-attempts.json"; then
-  failure_reason="Sample Test tab did not show the saved benchmark report after restart; see navigation-restart-attempts.json"
+if ! python3 scripts/ui_navigate.py --results-dir "$RESULTS_DIR" --label "Sample Test" --test-id "tab-sample-test" --ready "ON-DEVICE GRAPHICS TEST" --ready-test-id "benchmark-screen-title" --output "benchmark-restart.xml" --attempts-file "navigation-restart-attempts.json"; then
+  failure_reason="Sample Test tab did not reopen after restart; see navigation-restart-attempts.json"
   false
 fi
-python3 - "$RESULTS_DIR/benchmark-restart.xml" <<'PY'
-import re
-import sys
-import xml.etree.ElementTree as ET
-
-root = ET.parse(sys.argv[1]).getroot()
-texts = list(dict.fromkeys(node.attrib.get(key, "") for node in root.iter("node") for key in ("text", "content-desc") if node.attrib.get(key, "")))
-joined = "\n".join(texts)
-required = ["LAST REPORT", "GPU / render load", "Animation smoothness", "3D avatar scene"]
-missing = [label for label in required if label not in joined]
-if missing:
-    raise SystemExit(f"Persisted benchmark report did not reload after app restart: missing {missing}")
-counts = [int(value.replace(",", "")) for value in re.findall(r"([0-9][0-9,]*) frame intervals\s*·\s*5s", joined)]
-if len(counts) != 3 or any(value <= 0 for value in counts):
-    raise SystemExit(f"Persisted report does not contain three measured stages: {counts}")
-print(f"Persisted report reloaded with frame counts: {counts}")
-PY
+if ! capture_report_status "benchmark-restart-status.xml" "LAST REPORT" "benchmark-report-status"; then
+  failure_reason="Persisted benchmark did not display LAST REPORT after restart; see benchmark-restart-status.xml"
+  false
+fi
+if ! capture_stage_rows "benchmark-restart-stages.xml"; then
+  failure_reason="Persisted benchmark did not expose all three stage rows after restart; see benchmark-restart-stages.xml"
+  false
+fi
+if ! assertion_detail="$(python3 scripts/benchmark_evidence.py --status restart "$RESULTS_DIR/benchmark-restart.xml" "$RESULTS_DIR/benchmark-restart-status.xml" "$RESULTS_DIR/benchmark-restart-stages.xml" 2>&1)"; then
+  failure_reason="Persisted benchmark assertion failed: $assertion_detail"
+  echo "$failure_reason" >&2
+  false
+fi
+printf '%s\n' "$assertion_detail"
 adb shell screencap -p /sdcard/framecheck-benchmark-restart.png
 adb pull /sdcard/framecheck-benchmark-restart.png "$RESULTS_DIR/benchmark-restart.png" >/dev/null
 test -s "$RESULTS_DIR/benchmark-restart.png"

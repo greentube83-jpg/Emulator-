@@ -69,7 +69,12 @@ function MetricCard({ label, value, unit, note }: { label: string; value: string
 function ResultRow({ metric }: { metric: StageMetric }) {
   const hasData = metric.frames > 0;
   return (
-    <View style={styles.resultRow}>
+    <View
+      accessible
+      accessibilityLabel={`${metric.title}, ${metric.frames.toLocaleString()} frame intervals, ${hasData ? `${metric.durationMs / 1000} seconds` : "no samples"}`}
+      testID={`benchmark-stage-${metric.stageId}`}
+      style={styles.resultRow}
+    >
       <View style={styles.resultLeft}>
         <View style={[styles.resultDot, { backgroundColor: hasData ? C.mint : C.red }]} />
         <View style={{ flex: 1 }}>
@@ -133,6 +138,7 @@ export default function DashboardScreen() {
 
   const resultList = bench.results.length ? bench.results : bench.lastReport?.stages ?? [];
   const currentMetric = bench.results[bench.results.length - 1] ?? bench.lastReport?.stages[bench.lastReport.stages.length - 1] ?? null;
+  const reportStatusLabel = bench.status === "complete" ? bench.saveStatus === "saved" ? "SAVED LOCALLY" : bench.saveStatus === "error" ? "SAVE FAILED" : "SAVING…" : bench.status === "running" ? "CAPTURING" : bench.status === "error" ? "RUN FAILED" : resultList.length ? "LAST REPORT" : "AWAITING RUN";
 
   return (
     <SafeAreaView style={styles.safe} edges={["top", "left", "right"]}>
@@ -204,7 +210,7 @@ export default function DashboardScreen() {
           <View style={styles.runPanelTop}>
             <View>
               <Text style={styles.panelEyebrow}>AUTOMATED SUITE · 15 SEC</Text>
-              <Text style={styles.runTitle}>{runLabel}</Text>
+              <Text testID="benchmark-run-status" accessibilityLabel={runLabel} style={styles.runTitle}>{runLabel}</Text>
             </View>
             {bench.status === "running" ? <ActivityIndicator color={C.blue} /> : <View style={[styles.statusMark, bench.status === "complete" && styles.statusMarkComplete]} />}
           </View>
@@ -245,7 +251,7 @@ export default function DashboardScreen() {
             <Text style={styles.panelEyebrow}>MEASURED OUTPUT</Text>
             <Text style={styles.sectionTitle}>{bench.status === "running" ? "Live performance" : "Latest run"}</Text>
           </View>
-          <Text style={styles.statusText}>{bench.status === "complete" ? bench.saveStatus === "saved" ? "SAVED LOCALLY" : bench.saveStatus === "error" ? "SAVE FAILED" : "SAVING…" : bench.status === "running" ? "CAPTURING" : bench.status === "error" ? "RUN FAILED" : resultList.length ? "LAST REPORT" : "AWAITING RUN"}</Text>
+          <Text testID="benchmark-report-status" accessibilityLabel={reportStatusLabel} style={styles.statusText}>{reportStatusLabel}</Text>
         </View>
         <View style={styles.metricsGrid}>
           <MetricCard label="AVERAGE FPS" value={bench.status === "running" ? formatMetric(bench.liveFps, 0) : formatMetric(currentMetric?.averageFps, 0)} unit="fps" note="app frame intervals" />

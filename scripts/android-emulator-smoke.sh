@@ -166,7 +166,7 @@ tap_ui_node() {
   local needle="$2"
   local test_id="${3:-}"
   local coordinates
-  coordinates="$(python3 - "$RESULTS_DIR/$hierarchy" "$needle" "$test_id" <<'PY'
+  if ! coordinates="$(python3 - "$RESULTS_DIR/$hierarchy" "$needle" "$test_id" <<'PY'
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -191,15 +191,48 @@ for node in exact + [node for node in nodes if any(needle in node.attrib.get(key
     left, top, right, bottom = map(int, match.groups())
     if right <= left or bottom <= top:
         continue
-    print(f"{(left + right) // 2},{(top + bottom) // 2}")
+    x, y = (left + right) // 2, (top + bottom) // 2
+    if test_id == "benchmark-run-button":
+        root_node = root.find(".//node")
+        root_bounds = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", root_node.attrib.get("bounds", "") if root_node is not None else "")
+        if root_bounds and y >= int(root_bounds.group(4)):
+            continue
+        obscured = False
+        for candidate in nodes:
+            if candidate.attrib.get("resource-id", "").endswith("tab-sample-test"):
+                tab_bounds = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", candidate.attrib.get("bounds", ""))
+                if tab_bounds and y >= int(tab_bounds.group(2)):
+                    obscured = True
+                    break
+        if obscured:
+            continue
+    print(f"{x},{y}")
     break
 else:
     raise SystemExit(f"UI node containing {needle!r} not found in {path}")
 PY
-)"
+)"; then
+    return 1
+  fi
   local x="${coordinates%,*}"
   local y="${coordinates#*,}"
   adb shell input tap "$x" "$y"
+}
+
+scroll_down() {
+  local coordinates
+  coordinates="$(python3 - "$RESULTS_DIR/screen-size.txt" <<'PY'
+import re, sys
+from pathlib import Path
+text = Path(sys.argv[1]).read_text(encoding="utf-8")
+match = re.findall(r"(\d+)x(\d+)", text)
+if not match:
+    raise SystemExit("Could not determine emulator screen size")
+width, height = map(int, match[-1])
+print(f"{width // 2} {height * 7 // 10} {width // 2} {height * 3 // 10} 350")
+PY
+)"
+  adb shell input swipe $coordinates
 }
 
 wait_for_benchmark() {
@@ -320,14 +353,30 @@ fi
 startup_surface_ok=true
 
 phase="sample-tab-navigation"
-if ! python3 scripts/ui_navigate.py --results-dir "$RESULTS_DIR" --label "Sample Test" --ready "START FULL SUITE"; then
+if ! python3 scripts/ui_navigate.py --results-dir "$RESULTS_DIR" --label "Sample Test" --test-id "tab-sample-test" --ready "ON-DEVICE GRAPHICS TEST" --ready-test-id "benchmark-screen-title"; then
   failure_reason="Sample Test tab did not reach the benchmark screen; see navigation-attempts.json"
+  if [[ -s "$RESULTS_DIR/navigation-attempts.json" ]]; then
+    failure_reason="$failure_reason: $(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("reason", "")); print(json.dumps(d.get("attempts", []), separators=(",", ":")))' "$RESULTS_DIR/navigation-attempts.json")"
+  fi
   false
 fi
 benchmark_navigation_ok=true
 
 phase="full-benchmark-run"
-tap_ui_node "benchmark-ready.xml" "START FULL SUITE" "benchmark-run-button"
+button_tapped=false
+for attempt in 1 2 3 4; do
+  if tap_ui_node "benchmark-ready.xml" "START FULL SUITE" "benchmark-run-button"; then
+    button_tapped=true
+    break
+  fi
+  scroll_down
+  sleep 1
+  dump_hierarchy "benchmark-ready.xml"
+done
+if [[ "$button_tapped" != true ]]; then
+  failure_reason="START FULL SUITE button was not reachable; see benchmark-ready.xml"
+  false
+fi
 if wait_for_benchmark; then
   :
 else

@@ -134,6 +134,7 @@ jobs:
         run: |
           python3 - <<'PY'
           import json, os
+          import xml.etree.ElementTree as ET
           from pathlib import Path
 
           path = Path("test-results/report.json")
@@ -144,6 +145,24 @@ jobs:
           outcome = report.get("testOutcome") or "unknown"
           reason = report.get("failureReason") or report.get("reason") or "No failure reason recorded."
           summary = f"### Android emulator evidence\n\n- Outcome: `{outcome}`\n- Phase: `{phase}`\n- Detail: {reason}\n"
+          navigation = Path("test-results/navigation-attempts.json")
+          if navigation.is_file():
+              data = json.loads(navigation.read_text(encoding="utf-8"))
+              summary += f"- Navigation: {data.get('reason', '')}\n- Attempts: {json.dumps(data.get('attempts', []), separators=(',', ':'))[:1200]}\n"
+          hierarchy = Path("test-results/nav-tabs.xml")
+          if hierarchy.is_file() and phase == "sample-tab-navigation":
+              try:
+                  root = ET.parse(hierarchy).getroot()
+                  nodes = []
+                  for node in root.iter("node"):
+                      attrs = node.attrib
+                      text = attrs.get("text", "") or attrs.get("content-desc", "")
+                      resource = attrs.get("resource-id", "")
+                      if any(word in (text + resource).casefold() for word in ("sample", "platform", "benchmark", "framecheck")):
+                          nodes.append({"text": text, "id": resource, "clickable": attrs.get("clickable"), "bounds": attrs.get("bounds")})
+                  summary += f"- UI nodes: {json.dumps(nodes[:15], separators=(',', ':'))[:1200]}\n"
+              except ET.ParseError:
+                  pass
           if os.environ.get("GITHUB_STEP_SUMMARY"):
               with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as target:
                   target.write(summary)

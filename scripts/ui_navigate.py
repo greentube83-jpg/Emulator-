@@ -83,8 +83,8 @@ def labelled(node, text):
     return any(needle in node.attrib.get(key, "").casefold() for key in ("text", "content-desc"))
 
 
-def has_text(root, text):
-    return any(labelled(node, text) for node in root.iter("node"))
+def has_text(root, text, test_id=None):
+    return any(resource_matches(node, test_id) or labelled(node, text) for node in root.iter("node"))
 
 
 def resource_matches(node, test_id):
@@ -154,14 +154,14 @@ def tap_points(tab):
     return points
 
 
-def wait_for_text(results_dir, prefix, text, timeout, interval=1.0):
-    """Poll the UI until text appears or timeout passes. Returns (found, root, path)."""
+def wait_for_text(results_dir, prefix, text, timeout, interval=1.0, test_id=None):
+    """Poll the UI until text or a test ID appears. Returns (found, root, path)."""
     deadline = time.monotonic() + timeout
     index = 0
     while True:
         index += 1
         root, path = dump(results_dir, f"{prefix}-{index:02d}.xml")
-        if root is not None and has_text(root, text):
+        if root is not None and has_text(root, text, test_id):
             return True, root, path
         if time.monotonic() >= deadline:
             return False, root, path
@@ -176,7 +176,7 @@ def finish(results_dir, attempts, ok, reason, attempts_file):
     return 0 if ok else 1
 
 
-def navigate(results_dir, label, ready, appear_timeout, ready_timeout, output="benchmark-ready.xml", attempts_file="navigation-attempts.json", test_id=None):
+def navigate(results_dir, label, ready, appear_timeout, ready_timeout, output="benchmark-ready.xml", attempts_file="navigation-attempts.json", test_id=None, ready_test_id=None):
     os.makedirs(results_dir, exist_ok=True)
     attempts = []
 
@@ -195,7 +195,7 @@ def navigate(results_dir, label, ready, appear_timeout, ready_timeout, output="b
     for number, (name, (x, y)) in enumerate(tap_points(tab), start=1):
         adb("shell", "input", "tap", str(x), str(y))
         time.sleep(0.5)
-        found, root, path = wait_for_text(results_dir, f"nav-after-tap-{number}", ready, ready_timeout)
+        found, root, path = wait_for_text(results_dir, f"nav-after-tap-{number}", ready, ready_timeout, test_id=ready_test_id)
         after = find_tab(root, label, test_id) if root is not None else None
         attempts.append({
             "attempt": number,
@@ -224,13 +224,14 @@ def main():
     ap.add_argument("--label", default="Sample Test")
     ap.add_argument("--test-id", help="Stable React Native testID/resource-id for the tab")
     ap.add_argument("--ready", default="START FULL SUITE")
+    ap.add_argument("--ready-test-id", help="Stable React Native testID/resource-id for the destination screen")
     ap.add_argument("--output", default="benchmark-ready.xml")
     ap.add_argument("--attempts-file", default="navigation-attempts.json")
     ap.add_argument("--appear-timeout", type=float, default=30.0)
     ap.add_argument("--ready-timeout", type=float, default=15.0)
     args = ap.parse_args()
     sys.exit(navigate(args.results_dir, args.label, args.ready,
-                      args.appear_timeout, args.ready_timeout, args.output, args.attempts_file, args.test_id))
+                      args.appear_timeout, args.ready_timeout, args.output, args.attempts_file, args.test_id, args.ready_test_id))
 
 
 if __name__ == "__main__":

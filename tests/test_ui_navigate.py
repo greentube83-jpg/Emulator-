@@ -1,5 +1,7 @@
+import ast
 import importlib.util
 import pathlib
+import re
 import unittest
 import xml.etree.ElementTree as ET
 
@@ -52,6 +54,23 @@ class NavigationTest(unittest.TestCase):
         root = ET.fromstring('<hierarchy><node content-desc="Start Full Suite" /></hierarchy>')
         self.assertTrue(ui.has_text(root, "START FULL SUITE"))
         self.assertFalse(ui.has_text(root, "LAST REPORT"))
+
+    def test_destination_can_be_detected_by_resource_id(self):
+        root = ET.fromstring('<hierarchy><node resource-id="benchmark-screen-title" /></hierarchy>')
+        self.assertTrue(ui.has_text(root, "ON-DEVICE GRAPHICS TEST", "benchmark-screen-title"))
+        self.assertFalse(ui.has_text(root, "ON-DEVICE GRAPHICS TEST", "different-id"))
+
+    def test_smoke_script_uses_stable_navigation_markers(self):
+        script = (path.parent / "android-emulator-smoke.sh").read_text(encoding="utf-8")
+        self.assertIn('--test-id "tab-sample-test" --ready "ON-DEVICE GRAPHICS TEST" --ready-test-id "benchmark-screen-title"', script)
+        self.assertIn('"START FULL SUITE" "benchmark-run-button"', script)
+
+    def test_embedded_smoke_python_is_valid(self):
+        script = (path.parent / "android-emulator-smoke.sh").read_text(encoding="utf-8")
+        blocks = re.findall(r"<<'PY'\n(.*?)\nPY", script, flags=re.S)
+        self.assertTrue(blocks)
+        for block in blocks:
+            ast.parse(block)
 
 
 if __name__ == "__main__":

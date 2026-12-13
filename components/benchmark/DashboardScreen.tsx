@@ -158,7 +158,7 @@ export default function DashboardScreen() {
 
         <View style={styles.introRow}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.eyebrow}>ON-DEVICE GRAPHICS TEST</Text>
+            <Text testID="benchmark-screen-title" style={styles.eyebrow}>ON-DEVICE GRAPHICS TEST</Text>
             <Text style={styles.headline}>Measure what{`
 `}this phone renders.</Text>
           </View>

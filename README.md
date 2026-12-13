@@ -56,3 +56,13 @@ The FrameCheck profile retains the requested Galaxy S24 reference: 6.2-inch 1080
 - **UNVERIFIED:** The cause of the tab not changing has not yet been isolated to the app's navigation implementation versus coordinate-based automation. The smoke script has been hardened to retry at the Sample Test tab's icon and label centers and retain visible UI text on failure. This is a test-harness improvement, not proof that navigation is fixed.
 - Latest script commit: `aef9ad429a50e15921443c4b00b34ef023a3de71`. No new branch was created.
 - Next gate: rerun the main workflow and inspect the new artifact. A successful tab switch must be followed by all three measured benchmark stages and a saved-report reload after force-stop/relaunch. Physical Galaxy S24 testing remains separate.
+
+
+## Dropbox UI navigation patch applied (2026-12-13)
+
+- **REAL + VERIFIED:** Applied the supplied `ui-navigation.patch` to `main`. The patch matched the current smoke-script navigation section.
+- Added `scripts/ui_navigate.py`: waits for the tab label, targets its nearest clickable tab-sized ancestor, tries distinct tap points, polls for the destination marker, and records each attempt and selected-state observation in `navigation-attempts.json`. It saves the hierarchy that contains `START FULL SUITE` as `benchmark-ready.xml`.
+- Updated `scripts/android-emulator-smoke.sh` to call the helper and report navigation failure with the diagnostic artifact name instead of failing immediately because a stale Sample Test node disappeared.
+- **UNVERIFIED:** Hosted emulator rerun and full benchmark/restart acceptance have not yet passed with this change. This is a test-harness improvement, not proof the app's navigation or benchmark is fixed.
+- Commits on `main`: script `4200e94da87861a69a5bbe1d0d8ec4586ff1bab3`; helper `13c83ef273c8616b68349c30c6375a2b845532b2`. No branch created.
+- Next gate: inspect the new workflow run and its evidence artifact; verify tab navigation, all three measured benchmark stages, and saved-report reload after force-stop/relaunch.

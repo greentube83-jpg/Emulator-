@@ -269,62 +269,8 @@ fi
 startup_surface_ok=true
 
 phase="sample-tab-navigation"
-tap_ui_node "window.xml" "Sample Test"
-sleep 2
-dump_hierarchy "benchmark-ready.xml"
-
-# The first accessibility-bounds tap can land on a non-responsive part of the
-# React Navigation tab. Retry at the tab icon and label centers, using the
-# exact bounds captured from the initial hierarchy.
-if ! grep -q "START FULL SUITE" "$RESULTS_DIR/benchmark-ready.xml"; then
-  python3 - "$RESULTS_DIR/window.xml" > "$RESULTS_DIR/sample-tab-tap-points.txt" <<'PY'
-import re
-import sys
-import xml.etree.ElementTree as ET
-
-root = ET.parse(sys.argv[1]).getroot()
-for node in root.iter("node"):
-    attrs = node.attrib
-    if "Sample Test" not in attrs.get("text", "") and "Sample Test" not in attrs.get("content-desc", ""):
-        continue
-    match = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", attrs.get("bounds", ""))
-    if not match:
-        continue
-    left, top, right, bottom = map(int, match.groups())
-    if right <= left or bottom <= top:
-        continue
-    x = (left + right) // 2
-    print(f"{x},{top + (bottom - top) * 2 // 5}")
-    print(f"{x},{top + (bottom - top) * 4 // 5}")
-    break
-else:
-    raise SystemExit("Sample Test tab accessibility node disappeared")
-PY
-  while IFS=, read -r x y; do
-    adb shell input tap "$x" "$y"
-    sleep 1
-    dump_hierarchy "benchmark-ready.xml"
-    if grep -q "START FULL SUITE" "$RESULTS_DIR/benchmark-ready.xml"; then
-      break
-    fi
-  done < "$RESULTS_DIR/sample-tab-tap-points.txt"
-fi
-
-if ! grep -q "START FULL SUITE" "$RESULTS_DIR/benchmark-ready.xml"; then
-  failure_reason="Sample Test tab did not navigate to the benchmark screen after center/icon/label taps"
-  python3 - "$RESULTS_DIR/benchmark-ready.xml" > "$RESULTS_DIR/benchmark-navigation-visible-text.txt" <<'PY'
-import sys
-import xml.etree.ElementTree as ET
-
-root = ET.parse(sys.argv[1]).getroot()
-for node in root.iter("node"):
-    text = node.attrib.get("text", "").strip()
-    desc = node.attrib.get("content-desc", "").strip()
-    value = text or desc
-    if value:
-        print(value)
-PY
-  echo "$failure_reason" >&2
+if ! python3 scripts/ui_navigate.py --results-dir "$RESULTS_DIR" --label "Sample Test" --ready "START FULL SUITE"; then
+  failure_reason="Sample Test tab did not reach the benchmark screen; see navigation-attempts.json"
   false
 fi
 benchmark_navigation_ok=true

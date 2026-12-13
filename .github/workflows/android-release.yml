@@ -34,6 +34,8 @@ jobs:
         uses: actions/setup-node@v5
         with:
           node-version: 22
+          # setup-node probes pnpm before Corepack is enabled in the next step.
+          package-manager-cache: false
 
       - name: Enable pnpm
         run: corepack enable

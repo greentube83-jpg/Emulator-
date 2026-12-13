@@ -1,6 +1,7 @@
 import "dotenv/config";
 import express from "express";
 import { createServer } from "http";
+import * as tls from "node:tls";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { registerOAuthRoutes } from "./oauth";
 import { registerStorageProxy } from "./storageProxy";
@@ -10,6 +11,14 @@ import { createCorsMiddleware } from "./cors";
 import { clearLegacySessionCookie } from "./cookies";
 import { registerPlatformApi } from "./platformApi";
 import { registerPlatformMcp } from "./platformMcp";
+import { registerWebFrontend } from "./webFrontend";
+
+// Node 22.19+ can combine its bundled roots with system trust (e.g. a managed
+// development proxy). Older Node versions keep their normal bundled defaults.
+if (typeof tls.getCACertificates === "function" && typeof tls.setDefaultCACertificates === "function") {
+  const system = tls.getCACertificates("system");
+  if (system.length) tls.setDefaultCACertificates([...tls.getCACertificates("default"), ...system]);
+}
 
 async function startServer() {
   const app = express();
@@ -38,9 +47,11 @@ async function startServer() {
     }),
   );
 
+  registerWebFrontend(app, server);
+
   const port = parseInt(process.env.PORT || "3000");
-  server.listen(port, () => {
-    console.log("[api] server listening");
+  server.listen(port, "0.0.0.0", () => {
+    console.log(`[api] server listening on port ${port}`);
   });
 }
 

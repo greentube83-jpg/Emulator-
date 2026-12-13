@@ -42,6 +42,9 @@ jobs:
       - name: Unit tests
         run: pnpm test
 
+      - name: Android UI harness tests
+        run: pnpm test:ui
+
       - name: Lint
         run: pnpm lint
 
@@ -77,6 +80,7 @@ jobs:
           echo "Android application id: $APP_ID"
 
       - name: Build debug APK
+        id: build_apk
         working-directory: android
         run: ./gradlew --no-daemon assembleDebug
 
@@ -125,6 +129,31 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save -camera-back none
           script: bash scripts/android-emulator-smoke.sh
 
+      - name: Summarize emulator evidence
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+
+          path = Path("test-results/report.json")
+          if not path.is_file():
+              raise SystemExit(0)
+          report = json.loads(path.read_text(encoding="utf-8"))
+          phase = report.get("phase") or "unknown"
+          outcome = report.get("testOutcome") or "unknown"
+          reason = report.get("failureReason") or report.get("reason") or "No failure reason recorded."
+          summary = f"### Android emulator evidence\n\n- Outcome: `{outcome}`\n- Phase: `{phase}`\n- Detail: {reason}\n"
+          if os.environ.get("GITHUB_STEP_SUMMARY"):
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as target:
+                  target.write(summary)
+          if outcome == "FAILED":
+              message = f"Android emulator test failed during {phase}: {reason}"
+              message = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+              print(f"::error::{message}")
+          print(summary)
+          PY
+
       - name: Upload emulator evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -135,7 +164,7 @@ jobs:
           retention-days: 30
 
       - name: Upload installable debug APK
-        if: success()
+        if: ${{ !cancelled() && steps.build_apk.outcome == 'success' }}
         uses: actions/upload-artifact@v4
         with:
           name: android-debug-apk-${{ github.run_id }}

@@ -1,10 +1,11 @@
 import * as Device from "expo-device";
 import { StatusBar } from "expo-status-bar";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Dimensions,
   PixelRatio,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -84,26 +85,53 @@ function ResultRow({ metric }: { metric: StageMetric }) {
   );
 }
 
+function readDeviceInfo() {
+  const screen = Dimensions.get("screen");
+  const density = PixelRatio.get();
+  return {
+    windowResolution: screen.width && screen.height ? `${Math.round(screen.width * density)} × ${Math.round(screen.height * density)}` : "—",
+    manufacturer: Device.manufacturer || "Unknown maker",
+    modelName: Device.modelName || "Unknown model",
+    modelId: Device.modelId || "model ID unavailable",
+    osVersion: Device.osVersion || "version unavailable",
+    memory: Device.totalMemory ? `${(Device.totalMemory / 1024 ** 3).toFixed(1)} GB total` : "Not exposed by OS",
+  };
+}
+
+const initialWebDeviceInfo = {
+  windowResolution: "—",
+  manufacturer: "Unknown maker",
+  modelName: "Unknown model",
+  modelId: "model ID unavailable",
+  osVersion: "version unavailable",
+  memory: "Not exposed by OS",
+};
+
 export default function DashboardScreen() {
   const bench = useBenchmark();
   const [renderer, setRenderer] = useState("Reading renderer…");
   const [glVersion, setGlVersion] = useState("—");
-  const screen = Dimensions.get("screen");
-  const density = PixelRatio.get();
-  const windowResolution = `${Math.round(screen.width * density)} × ${Math.round(screen.height * density)}`;
-  const manufacturer = Device.manufacturer || "Unknown maker";
-  const modelName = Device.modelName || "Unknown model";
-  const modelId = Device.modelId || "model ID unavailable";
+  // Web SSR and the browser have different dimensions/device data. Match the
+  // initial markup, then read the actual browser values after hydration.
+  const [deviceInfo, setDeviceInfo] = useState(() => Platform.OS === "web" ? initialWebDeviceInfo : readDeviceInfo());
+  useEffect(() => {
+    const update = () => setDeviceInfo(readDeviceInfo());
+    update();
+    const subscription = Dimensions.addEventListener("change", update);
+    return () => subscription.remove();
+  }, []);
+  const { windowResolution, manufacturer, modelName, modelId, osVersion, memory } = deviceInfo;
   const isGalaxyS24 = isGalaxyS24Base(manufacturer, modelName, modelId);
   const deviceLabel = `${manufacturer} ${modelName}`;
   const runLabel = useMemo(() => {
     if (bench.status === "running") return `RUNNING · ${bench.currentStage?.shortTitle ?? "TEST"}`;
     if (bench.status === "complete") return "RUN COMPLETE";
     if (bench.status === "stopped") return "RUN STOPPED";
+    if (bench.status === "error") return "RUN FAILED";
     return "READY TO MEASURE";
   }, [bench.currentStage?.shortTitle, bench.status]);
 
-  const resultList = bench.status === "complete" ? bench.results : bench.lastReport?.stages ?? [];
+  const resultList = bench.results.length ? bench.results : bench.lastReport?.stages ?? [];
   const currentMetric = bench.results[bench.results.length - 1] ?? bench.lastReport?.stages[bench.lastReport.stages.length - 1] ?? null;
 
   return (
@@ -140,16 +168,17 @@ export default function DashboardScreen() {
           </View>
         </View>
 
-        {bench.status === "idle" ? (
+        {bench.status === "idle" || bench.status === "error" ? (
           <View style={styles.glPlaceholder}>
-            <Text style={styles.placeholderKicker}>GRAPHICS IDLE · SAFE STARTUP</Text>
-            <Text style={styles.placeholderText}>The OpenGL scene stays off until you start the benchmark.</Text>
+            <Text style={styles.placeholderKicker}>{bench.status === "error" ? "GRAPHICS RUN FAILED" : "GRAPHICS IDLE · SAFE STARTUP"}</Text>
+            <Text style={styles.placeholderText}>{bench.status === "error" ? bench.error : "The OpenGL scene stays off until you start the benchmark."}</Text>
           </View>
         ) : (
           <GLBenchmarkView
             mode={bench.activeStage}
             onFrame={bench.onFrame}
             onRendererInfo={(name, version) => { setRenderer(name); setGlVersion(version); }}
+            onError={(message) => { setRenderer("Unavailable"); setGlVersion("—"); bench.fail(message); }}
           />
         )}
 
@@ -199,7 +228,8 @@ export default function DashboardScreen() {
           <View style={styles.buttonRow}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={bench.status === "running" ? "Stop benchmark" : "Start full benchmark suite"}
+              accessibilityLabel={bench.status === "running" ? "STOP RUN" : bench.status === "complete" ? "RUN AGAIN" : "START FULL SUITE"}
+              testID="benchmark-run-button"
               onPress={bench.status === "running" ? bench.stop : bench.start}
               style={({ pressed }) => [styles.primaryButton, pressed && styles.buttonPressed, bench.status === "running" && styles.stopButton]}
             >
@@ -207,7 +237,7 @@ export default function DashboardScreen() {
               <Text style={styles.buttonArrow}>{bench.status === "running" ? "×" : "↗"}</Text>
             </Pressable>
           </View>
-          <Text style={styles.runHint}>{bench.status === "running" && bench.currentStage ? `${bench.currentStage.description} · ${Math.max(0, Math.ceil((bench.currentStage.durationMs - bench.elapsedMs) / 1000))}s remaining` : "3 repeatable passes · results saved on this device"}</Text>
+          <Text style={styles.runHint}>{bench.status === "running" && bench.currentStage ? `${bench.currentStage.description} · ${Math.max(0, Math.ceil((bench.currentStage.durationMs - bench.elapsedMs) / 1000))}s remaining` : bench.status === "error" ? "No report was saved for this run. You can try again." : "3 repeatable passes · results saved on this device"}</Text>
         </View>
 
         <View style={styles.sectionHeader}>
@@ -215,7 +245,7 @@ export default function DashboardScreen() {
             <Text style={styles.panelEyebrow}>MEASURED OUTPUT</Text>
             <Text style={styles.sectionTitle}>{bench.status === "running" ? "Live performance" : "Latest run"}</Text>
           </View>
-          <Text style={styles.statusText}>{bench.status === "complete" ? "SAVED LOCALLY" : bench.status === "running" ? "CAPTURING" : resultList.length ? "LAST REPORT" : "AWAITING RUN"}</Text>
+          <Text style={styles.statusText}>{bench.status === "complete" ? bench.saveStatus === "saved" ? "SAVED LOCALLY" : bench.saveStatus === "error" ? "SAVE FAILED" : "SAVING…" : bench.status === "running" ? "CAPTURING" : bench.status === "error" ? "RUN FAILED" : resultList.length ? "LAST REPORT" : "AWAITING RUN"}</Text>
         </View>
         <View style={styles.metricsGrid}>
           <MetricCard label="AVERAGE FPS" value={bench.status === "running" ? formatMetric(bench.liveFps, 0) : formatMetric(currentMetric?.averageFps, 0)} unit="fps" note="app frame intervals" />
@@ -242,6 +272,7 @@ export default function DashboardScreen() {
             </View>
           ))}
           {bench.status === "stopped" ? <Text style={styles.stoppedNote}>Run stopped before all stages finished. Completed stages remain in the current session.</Text> : null}
+          {bench.status === "error" ? <Text accessibilityRole="alert" style={styles.stoppedNote}>{bench.error}</Text> : null}
         </View>
 
         <View style={styles.sectionHeader}>
@@ -256,14 +287,14 @@ export default function DashboardScreen() {
             <View style={styles.deviceGlyph}><Text style={styles.deviceGlyphText}>▣</Text></View>
             <View style={{ flex: 1 }}>
               <Text style={styles.deviceName}>{deviceLabel}</Text>
-              <Text style={styles.deviceSub}>{modelId} · Android {Device.osVersion || "version unavailable"}</Text>
+              <Text style={styles.deviceSub}>{modelId} · Android {osVersion}</Text>
             </View>
             <Text style={[styles.matchTag, isGalaxyS24 && styles.matchTagGood]}>{isGalaxyS24 ? "MATCH" : "DETECTED"}</Text>
           </View>
           <View style={styles.divider} />
           <View style={styles.deviceDetailRow}><Text style={styles.detailLabel}>GL RENDERER</Text><Text style={styles.detailValue} numberOfLines={1}>{renderer}</Text></View>
           <View style={styles.deviceDetailRow}><Text style={styles.detailLabel}>GL VERSION</Text><Text style={styles.detailValue} numberOfLines={1}>{glVersion}</Text></View>
-          <View style={styles.deviceDetailRow}><Text style={styles.detailLabel}>MEMORY</Text><Text style={styles.detailValue}>{Device.totalMemory ? `${(Device.totalMemory / 1024 ** 3).toFixed(1)} GB total` : "Not exposed by OS"}</Text></View>
+          <View style={styles.deviceDetailRow}><Text style={styles.detailLabel}>MEMORY</Text><Text style={styles.detailValue}>{memory}</Text></View>
           <View style={styles.deviceDetailRow}><Text style={styles.detailLabel}>PROFILE</Text><Text style={styles.detailValue}>120 Hz ambition · 8.33 ms budget</Text></View>
         </View>
 

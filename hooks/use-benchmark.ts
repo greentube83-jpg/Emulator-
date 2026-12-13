@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   BENCHMARK_STAGES,
+  isMeasuredReport,
   percentile,
   summarizeStage,
   type BenchmarkReport,
@@ -11,7 +12,8 @@ import {
 } from "@/lib/benchmark/metrics";
 
 const LAST_REPORT_KEY = "framecheck:last-report:v1";
-type RunStatus = "idle" | "running" | "complete" | "stopped";
+type RunStatus = "idle" | "running" | "complete" | "stopped" | "error";
+type SaveStatus = "idle" | "saving" | "saved" | "error";
 
 export function useBenchmark() {
   const [status, setStatus] = useState<RunStatus>("idle");
@@ -20,6 +22,8 @@ export function useBenchmark() {
   const [results, setResults] = useState<StageMetric[]>([]);
   const [lastReport, setLastReport] = useState<BenchmarkReport | null>(null);
   const [storageReady, setStorageReady] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
+  const [error, setError] = useState<string | null>(null);
   const [liveFps, setLiveFps] = useState<number | null>(null);
   const [liveP95, setLiveP95] = useState<number | null>(null);
   const stageRef = useRef<BenchmarkStageId | null>(null);
@@ -31,12 +35,16 @@ export function useBenchmark() {
   const previousFrameRef = useRef<number | null>(null);
   const lastUiUpdateRef = useRef(0);
   const resultsRef = useRef<StageMetric[]>([]);
+  const runIdRef = useRef(0);
 
   useEffect(() => {
     let alive = true;
     AsyncStorage.getItem(LAST_REPORT_KEY)
       .then((raw) => {
-        if (alive && raw) setLastReport(JSON.parse(raw) as BenchmarkReport);
+        if (alive && raw) {
+          const report: unknown = JSON.parse(raw);
+          if (isMeasuredReport(report)) setLastReport(report);
+        }
       })
       .catch(() => undefined)
       .finally(() => alive && setStorageReady(true));
@@ -54,6 +62,14 @@ export function useBenchmark() {
     setElapsedMs(0);
   }, []);
 
+  const fail = useCallback((message: string) => {
+    if (!stageRef.current) return;
+    stageRef.current = null;
+    setActiveStage(null);
+    setError(message);
+    setStatus("error");
+  }, []);
+
   const stop = useCallback(() => {
     stageRef.current = null;
     setActiveStage(null);
@@ -62,10 +78,14 @@ export function useBenchmark() {
 
   const start = useCallback(() => {
     const now = Date.now();
+    runIdRef.current += 1;
     samplesRef.current = { gpu: [], motion: [], avatar3d: [] };
     resultsRef.current = [];
     startedAtRef.current = new Date(now).toISOString();
     runStartRef.current = now;
+    lastUiUpdateRef.current = 0;
+    setError(null);
+    setSaveStatus("idle");
     setResults([]);
     setStatus("running");
     beginStage(BENCHMARK_STAGES[0].id, now);
@@ -102,6 +122,10 @@ export function useBenchmark() {
       if (stageElapsed < stageInfo.durationMs) return;
 
       const metric = summarizeStage(activeStage, stageInfo.title, stageInfo.durationMs, samplesRef.current[activeStage]);
+      if (metric.frames === 0) {
+        fail(`No frame intervals were captured for ${stageInfo.title}.`);
+        return;
+      }
       const updated = [...resultsRef.current, metric];
       resultsRef.current = updated;
       setResults(updated);
@@ -115,6 +139,8 @@ export function useBenchmark() {
       stageRef.current = null;
       setActiveStage(null);
       setStatus("complete");
+      setSaveStatus("saving");
+      const currentRun = runIdRef.current;
       const report: BenchmarkReport = {
         id: `${Date.now()}`,
         startedAt: startedAtRef.current,
@@ -123,10 +149,12 @@ export function useBenchmark() {
         stages: updated,
       };
       setLastReport(report);
-      void AsyncStorage.setItem(LAST_REPORT_KEY, JSON.stringify(report)).catch(() => undefined);
+      void AsyncStorage.setItem(LAST_REPORT_KEY, JSON.stringify(report))
+        .then(() => { if (runIdRef.current === currentRun) setSaveStatus("saved"); })
+        .catch(() => { if (runIdRef.current === currentRun) setSaveStatus("error"); });
     }, 100);
     return () => clearInterval(timer);
-  }, [activeStage, beginStage, status]);
+  }, [activeStage, beginStage, fail, status]);
 
   const currentStage = BENCHMARK_STAGES.find((stage) => stage.id === activeStage) ?? null;
   const progress = currentStage ? elapsedMs / currentStage.durationMs : status === "complete" ? 1 : 0;
@@ -142,10 +170,13 @@ export function useBenchmark() {
     results,
     lastReport,
     storageReady,
+    saveStatus,
+    error,
     liveFps,
     liveP95,
     start,
     stop,
+    fail,
     onFrame,
   };
 }

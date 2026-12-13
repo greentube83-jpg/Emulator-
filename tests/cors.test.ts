@@ -174,6 +174,22 @@ describe("Mobile API origin and cookie isolation", () => {
     }
   });
 
+  it("allows same-origin requests through a web proxy without trusting other hosts", async () => {
+    const base = await testServer(false, new Set());
+    const same = await fetch(`${base}/write`, {
+      method: "POST",
+      headers: { Origin: base },
+    });
+    expect(same.status).toBe(200);
+    expect(same.headers.get("access-control-allow-origin")).toBe(base);
+
+    const different = await fetch(`${base}/write`, {
+      method: "POST",
+      headers: { Origin: "https://other.example.test" },
+    });
+    expect(different.status).toBe(403);
+  });
+
   it("keeps native no-Origin requests separate", async () => {
     const base = await testServer();
     const native = await fetch(`${base}/write`, { method: "POST" });

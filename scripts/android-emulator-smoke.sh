@@ -271,42 +271,53 @@ PY
 
 capture_report_status() {
   local output="$1" marker="$2" test_id="${3:-}" attempt
-  for attempt in 1 2 3 4; do
+  # The persisted report reload is asynchronous after a restart, and the
+  # status card node itself renders immediately with "AWAITING RUN". Wait for
+  # the marker text itself; a bare test-id match proves only that the card
+  # exists, not that the saved report reloaded, so it never satisfies the
+  # wait when a text marker is required.
+  for attempt in {1..15}; do
     if dump_hierarchy "$output" && python3 - "$RESULTS_DIR/$output" "$marker" "$test_id" <<'PY'
 import sys
 import xml.etree.ElementTree as ET
 root = ET.parse(sys.argv[1]).getroot()
 texts = "\n".join(node.attrib.get(key, "") for node in root.iter("node") for key in ("text", "content-desc")).casefold()
 ids = {node.attrib.get("resource-id", "").split("/")[-1] for node in root.iter("node")}
-raise SystemExit(0 if sys.argv[2].casefold() in texts or (sys.argv[3] and sys.argv[3] in ids) else 1)
+marker = sys.argv[2].casefold()
+test_id = sys.argv[3]
+if marker:
+    raise SystemExit(0 if marker in texts else 1)
+raise SystemExit(0 if test_id and test_id in ids else 1)
 PY
     then
       return 0
     fi
     scroll_down
-    sleep 1
+    sleep 2
   done
   return 1
 }
 
 capture_stage_rows() {
   local output="$1" attempt
-  for attempt in 1 2 3 4; do
+  # Measured stage cards carry the benchmark-stage-* test ids and frame-count
+  # rows. The idle dashboard repeats the stage titles as informational copy,
+  # so title text alone proves nothing about measured results; require the
+  # test ids of the measured cards themselves.
+  for attempt in {1..15}; do
     if dump_hierarchy "$output" && python3 - "$RESULTS_DIR/$output" <<'PY'
 import sys
 import xml.etree.ElementTree as ET
 root = ET.parse(sys.argv[1]).getroot()
 ids = {node.attrib.get("resource-id", "").split("/")[-1] for node in root.iter("node")}
-texts = "\n".join(node.attrib.get(key, "") for node in root.iter("node") for key in ("text", "content-desc")).casefold()
 required_ids = {"benchmark-stage-gpu", "benchmark-stage-motion", "benchmark-stage-avatar3d"}
-required_text = ("gpu / render load", "animation smoothness", "3d avatar scene")
-raise SystemExit(0 if required_ids <= ids or all(label in texts for label in required_text) else 1)
+raise SystemExit(0 if required_ids <= ids else 1)
 PY
     then
       return 0
     fi
     scroll_down
-    sleep 1
+    sleep 2
   done
   return 1
 }

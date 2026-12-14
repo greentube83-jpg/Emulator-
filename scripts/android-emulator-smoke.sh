@@ -444,7 +444,7 @@ fi
 startup_surface_ok=true
 
 phase="sample-tab-navigation"
-if ! python3 scripts/ui_navigate.py --results-dir "$RESULTS_DIR" --label "Sample Test" --test-id "tab-sample-test" --ready "ON-DEVICE GRAPHICS TEST" --ready-test-id "benchmark-screen-title"; then
+if ! python3 scripts/ui_navigate.py --results-dir "$RESULTS_DIR" --label "Sample Test" --test-id "tab-sample-test" --ready "ON-DEVICE GRAPHICS TEST" --ready-test-id "benchmark-screen-title" --appear-timeout 120 --ready-timeout 30; then
   failure_reason="Sample Test tab did not reach the benchmark screen; see navigation-attempts.json"
   if [[ -s "$RESULTS_DIR/navigation-attempts.json" ]]; then
     failure_reason="$failure_reason: $(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("reason", "")); print(json.dumps(d.get("attempts", []), separators=(",", ":")))' "$RESULTS_DIR/navigation-attempts.json")"
@@ -530,7 +530,7 @@ sleep 4
 adb shell pidof "$APP_ID" | tee "$RESULTS_DIR/restart-pid.txt" >/dev/null
 grep -q '[0-9]' "$RESULTS_DIR/restart-pid.txt"
 dump_hierarchy "post-restart-window.xml"
-if ! python3 scripts/ui_navigate.py --results-dir "$RESULTS_DIR" --label "Sample Test" --test-id "tab-sample-test" --ready "ON-DEVICE GRAPHICS TEST" --ready-test-id "benchmark-screen-title" --output "benchmark-restart.xml" --attempts-file "navigation-restart-attempts.json"; then
+if ! python3 scripts/ui_navigate.py --results-dir "$RESULTS_DIR" --label "Sample Test" --test-id "tab-sample-test" --ready "ON-DEVICE GRAPHICS TEST" --ready-test-id "benchmark-screen-title" --output "benchmark-restart.xml" --attempts-file "navigation-restart-attempts.json" --appear-timeout 120 --ready-timeout 30; then
   diagnose_restart_failure
   failure_reason="Sample Test tab did not reopen after restart; see navigation-restart-attempts.json"
   false

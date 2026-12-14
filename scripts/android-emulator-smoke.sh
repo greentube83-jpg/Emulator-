@@ -323,20 +323,40 @@ PY
 }
 
 diagnose_restart_failure() {
+  # Diagnosis is terminal: stop the app so the AsyncStorage DB files are
+  # quiescent before copying them, then inspect them from the runner.
+  adb shell am force-stop "$APP_ID" >/dev/null 2>&1 || true
   {
     echo "=== restart diagnosis ($(date -u +%Y-%m-%dT%H:%M:%SZ)) ==="
-    echo "--- app process (pidof) ---"
-    adb shell pidof "$APP_ID" 2>&1 || true
-    echo "--- app data directory (run-as, debug build) ---"
-    adb shell "run-as $APP_ID ls -la databases" 2>&1 || true
-    echo "--- AsyncStorage tables (run-as sqlite3; errors are expected if sqlite3 is absent) ---"
-    adb shell "run-as $APP_ID sqlite3 databases/RKStorage 'SELECT name FROM sqlite_master WHERE type=\"table\";'" 2>&1 || true
-    echo "--- AsyncStorage keys ---"
-    adb shell "run-as $APP_ID sqlite3 databases/RKStorage 'SELECT key FROM catalystLocalStorage;'" 2>&1 || true
-    echo "--- persisted report row length (empty means the key is absent) ---"
-    adb shell "run-as $APP_ID sqlite3 databases/RKStorage \"SELECT length(value) FROM catalystLocalStorage WHERE key='framecheck:last-report:v1';\"" 2>&1 || true
-    echo "--- persisted report head ---"
-    adb shell "run-as $APP_ID sqlite3 databases/RKStorage \"SELECT substr(value,1,300) FROM catalystLocalStorage WHERE key='framecheck:last-report:v1';\"" 2>&1 || true
+    echo "--- process state after force-stop (empty means it was killed) ---"
+    adb shell "ps -o PID,STIME,NAME -p \$(pidof $APP_ID)" 2>&1 || true
+    echo "--- AsyncStorage DB copied via run-as (debug build) ---"
+    adb shell "run-as $APP_ID cat databases/RKStorage" > "$RESULTS_DIR/rkstorage.db" 2>/dev/null || true
+    adb shell "run-as $APP_ID cat databases/RKStorage-wal" > "$RESULTS_DIR/rkstorage.db-wal" 2>/dev/null || true
+    adb shell "run-as $APP_ID cat databases/RKStorage-shm" > "$RESULTS_DIR/rkstorage.db-shm" 2>/dev/null || true
+    ls -la "$RESULTS_DIR"/rkstorage.db* 2>/dev/null || true
+    python3 - "$RESULTS_DIR" <<'PY'
+import pathlib
+import sqlite3
+import sys
+
+base = pathlib.Path(sys.argv[1])
+db = base / "rkstorage.db"
+if not db.is_file() or db.stat().st_size == 0:
+    print("AsyncStorage DB was not retrievable via run-as (non-debuggable build or paths changed)")
+    raise SystemExit(0)
+try:
+    conn = sqlite3.connect(str(db))
+    keys = conn.execute("SELECT key, length(value) FROM catalystLocalStorage ORDER BY key").fetchall()
+    print("AsyncStorage keys:", keys)
+    row = conn.execute("SELECT value FROM catalystLocalStorage WHERE key='framecheck:last-report:v1'").fetchone()
+    if row:
+        print("persisted report PRESENT, head:", str(row[0])[:400])
+    else:
+        print("persisted report key ABSENT (framecheck:last-report:v1)")
+except sqlite3.Error as error:
+    print("sqlite inspection error:", error)
+PY
     echo "--- captured UI state ---"
     python3 - "$RESULTS_DIR/benchmark-restart-status.xml" "$RESULTS_DIR/benchmark-restart.xml" "$RESULTS_DIR/benchmark-restart-stages.xml" <<'PY'
 import sys
@@ -347,7 +367,7 @@ for path in sys.argv[1:]:
     try:
         root = ET.parse(path).getroot()
     except (OSError, ET.ParseError):
-        print(f"{path}: unreadable")
+        print(f"{path.split('/')[-1]}: unreadable")
         continue
     values = [v for n in root.iter("node") for k in ("text", "content-desc") if (v := n.attrib.get(k, ""))]
     ids = sorted(i for i in (n.attrib.get("resource-id", "").split("/")[-1] for n in root.iter("node")) if i.startswith("benchmark-"))
@@ -491,9 +511,24 @@ sleep 2
 
 phase="persisted-report-restart-check"
 adb shell am force-stop "$APP_ID"
-sleep 1
+force_stop_verified=false
+for attempt in {1..10}; do
+  if [[ -z "$(adb shell pidof "$APP_ID" 2>/dev/null | tr -d '[:space:]')" ]]; then
+    force_stop_verified=true
+    break
+  fi
+  sleep 1
+done
+printf '%s\n' "$force_stop_verified" > "$RESULTS_DIR/restart-force-stop-verified.txt"
+if [[ "$force_stop_verified" != true ]]; then
+  diagnose_restart_failure
+  failure_reason="am force-stop did not terminate the app process; the restart check cannot verify persistence"
+  false
+fi
 adb shell monkey -p "$APP_ID" -c android.intent.category.LAUNCHER 1 | tee "$RESULTS_DIR/restart-launch.txt"
 sleep 4
+adb shell pidof "$APP_ID" | tee "$RESULTS_DIR/restart-pid.txt" >/dev/null
+grep -q '[0-9]' "$RESULTS_DIR/restart-pid.txt"
 dump_hierarchy "post-restart-window.xml"
 if ! python3 scripts/ui_navigate.py --results-dir "$RESULTS_DIR" --label "Sample Test" --test-id "tab-sample-test" --ready "ON-DEVICE GRAPHICS TEST" --ready-test-id "benchmark-screen-title" --output "benchmark-restart.xml" --attempts-file "navigation-restart-attempts.json"; then
   diagnose_restart_failure

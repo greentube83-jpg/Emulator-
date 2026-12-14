@@ -176,9 +176,22 @@ export function useBenchmark() {
         stages: updated,
       };
       setLastReport(report);
-      void AsyncStorage.setItem(LAST_REPORT_KEY, JSON.stringify(report))
-        .then(() => { if (runIdRef.current === currentRun) setSaveStatus("saved"); })
-        .catch(() => { if (runIdRef.current === currentRun) setSaveStatus("error"); });
+      void (async () => {
+        try {
+          const payload = JSON.stringify(report);
+          await AsyncStorage.setItem(LAST_REPORT_KEY, payload);
+          // Read the report back so "SAVED LOCALLY" means the data is
+          // durably readable, not just that the write promise resolved.
+          const stored = await AsyncStorage.getItem(LAST_REPORT_KEY);
+          if (stored !== payload) {
+            throw new Error("persisted report read-back did not match");
+          }
+          if (runIdRef.current === currentRun) setSaveStatus("saved");
+        } catch (error) {
+          console.warn("[benchmark] failed to persist report", error);
+          if (runIdRef.current === currentRun) setSaveStatus("error");
+        }
+      })();
     }, 100);
     return () => clearInterval(timer);
   }, [activeStage, beginStage, fail, status]);

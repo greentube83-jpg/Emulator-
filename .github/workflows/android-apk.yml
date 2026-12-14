@@ -194,6 +194,10 @@ jobs:
                   target.write(summary)
           if outcome == "FAILED":
               message = f"Android emulator test failed during {phase}: {reason}"
+              diagnosis = Path("test-results/restart-diagnosis.txt")
+              if diagnosis.is_file() and phase == "persisted-report-restart-check":
+                  text = diagnosis.read_text(encoding="utf-8", errors="replace")
+                  message += " | diagnosis: " + text[:1200]
               message = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
               print(f"::error::{message}")
           print(summary)

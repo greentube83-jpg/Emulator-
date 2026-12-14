@@ -32,6 +32,8 @@ export default function TabLayout() {
         name="index"
         options={{
           title: "Platform",
+          tabBarAccessibilityLabel: "Platform",
+          tabBarButtonTestID: "tab-platform",
           tabBarIcon: ({ color }) => <IconSymbol size={28} name="house.fill" color={color} />,
         }}
       />
@@ -39,6 +41,8 @@ export default function TabLayout() {
         name="benchmark"
         options={{
           title: "Sample Test",
+          tabBarAccessibilityLabel: "Sample Test",
+          tabBarButtonTestID: "tab-sample-test",
           tabBarIcon: ({ color }) => <IconSymbol size={28} name="chevron.left.forwardslash.chevron.right" color={color} />,
         }}
       />

@@ -67,6 +67,19 @@ function originHasLoopbackHostname(origin: string): boolean {
   }
 }
 
+function isSameOriginRequest(req: import("express").Request, origin: string): boolean {
+  try {
+    const parsed = new URL(origin);
+    const host = req.headers.host;
+    if (!host) return false;
+    const forwarded = req.headers["x-forwarded-proto"];
+    const protocol = typeof forwarded === "string" ? forwarded.split(",", 1)[0].trim() : req.protocol;
+    return parsed.host.toLowerCase() === host.toLowerCase() && parsed.protocol === `${protocol}:`;
+  } catch {
+    return false;
+  }
+}
+
 function configuredLocalExpoWebOrigins(): Set<string> {
   const origins = new Set<string>();
   for (const name of ["EXPO_PACKAGER_PROXY_URL", "EXPO_WEB_PREVIEW_URL"] as const) {
@@ -96,7 +109,7 @@ export function createCorsMiddleware(
       localApiRequest(req.hostname) && configuredLocalExpoWebOrigins().has(origin);
     const allowedConfiguredOrigin =
       !loopbackOrigin && allowedOrigins.has(origin);
-    if (!allowedConfiguredOrigin && !allowedLocalOrigin) {
+    if (!isSameOriginRequest(req, origin) && !allowedConfiguredOrigin && !allowedLocalOrigin) {
       res.status(403).json({ error: "origin_not_allowed" });
       return;
     }

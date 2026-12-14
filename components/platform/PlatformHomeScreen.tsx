@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Linking,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -9,6 +10,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { getApiBaseUrl } from "@/constants/oauth";
 
 const OWNER = "greentube83-jpg";
 const REPO = "Emulator-";
@@ -25,6 +27,7 @@ const C = {
   blue: "#326B8A",
   teal: "#117D72",
   amber: "#94610B",
+  red: "#B94843",
   pale: "#E9F0F4",
   white: "#FFFFFF",
 };
@@ -42,7 +45,40 @@ type WorkflowRun = {
 function statusColor(run: WorkflowRun | null) {
   if (!run) return C.muted;
   if (run.status === "in_progress" || run.status === "queued") return C.amber;
-  return run.conclusion === "success" ? C.teal : C.blue;
+  if (run.conclusion === "success") return C.teal;
+  return run.conclusion === "failure" || run.conclusion === "timed_out" ? C.red : C.blue;
+}
+
+async function fetchWithTimeout(url: string, options: RequestInit = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8_000);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchWorkflowRun(): Promise<WorkflowRun | null> {
+  const base = getApiBaseUrl();
+  if (Platform.OS === "web" || base) {
+    try {
+      const response = await fetchWithTimeout(`${base}/api/platform/v1/builds/latest`);
+      if (response.ok) {
+        const data = await response.json() as { run?: { id: number; url: string; status: string; conclusion: string | null; commitSha: string; createdAt: string; trigger: string } | null };
+        if (data.run === null) return null;
+        if (data.run?.id && data.run.commitSha) {
+          return { id: data.run.id, html_url: data.run.url, status: data.run.status, conclusion: data.run.conclusion, head_sha: data.run.commitSha, created_at: data.run.createdAt, event: data.run.trigger };
+        }
+      }
+    } catch {
+      // Static previews or standalone native builds can still use public GitHub.
+    }
+  }
+  const response = await fetchWithTimeout(RUNS_API_URL, { headers: { Accept: "application/vnd.github+json" } });
+  if (!response.ok) throw new Error(`GitHub returned HTTP ${response.status}`);
+  const data = (await response.json()) as { workflow_runs?: WorkflowRun[] };
+  return data.workflow_runs?.[0] ?? null;
 }
 
 function ActionButton({ title, onPress, secondary = false }: { title: string; onPress: () => void; secondary?: boolean }) {
@@ -63,12 +99,7 @@ export default function PlatformHomeScreen() {
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch(RUNS_API_URL, {
-        headers: { Accept: "application/vnd.github+json" },
-      });
-      if (!response.ok) throw new Error(`GitHub returned HTTP ${response.status}`);
-      const data = (await response.json()) as { workflow_runs?: WorkflowRun[] };
-      setRun(data.workflow_runs?.[0] ?? null);
+      setRun(await fetchWorkflowRun());
       setRefreshedAt(new Date().toLocaleTimeString());
     } catch {
       setError("Could not load the public GitHub Actions status. Check the network and try refresh.");
@@ -90,7 +121,7 @@ export default function PlatformHomeScreen() {
             <Text style={styles.brand}>EMULATOR-</Text>
             <Text style={styles.brandSub}>ANDROID ENGINEERING PLATFORM · MVP</Text>
           </View>
-          <View style={styles.liveBadge}><View style={styles.liveDot} /><Text style={styles.liveBadgeText}>CI CONNECTED</Text></View>
+          <View style={[styles.liveBadge, error && styles.liveBadgeUnavailable]}><View style={[styles.liveDot, error && styles.liveDotUnavailable]} /><Text style={[styles.liveBadgeText, error && styles.liveBadgeTextUnavailable]}>{loading ? "CI CHECKING" : error ? "CI UNAVAILABLE" : "CI CONNECTED"}</Text></View>
         </View>
 
         <View style={styles.hero}>
@@ -151,6 +182,9 @@ const styles = StyleSheet.create({
   liveBadge: { flexDirection: "row", alignItems: "center", gap: 6, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 6, backgroundColor: "#DDF3EE" },
   liveDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: C.teal },
   liveBadgeText: { color: C.teal, fontSize: 7, fontWeight: "900", letterSpacing: 0.45 },
+  liveBadgeUnavailable: { backgroundColor: "#FFF5DF" },
+  liveDotUnavailable: { backgroundColor: C.amber },
+  liveBadgeTextUnavailable: { color: C.amber },
   hero: { backgroundColor: "#E9F0F4", borderRadius: 17, borderWidth: 1, borderColor: C.line, padding: 16, gap: 7 },
   eyebrow: { color: C.blue, fontSize: 8, fontWeight: "900", letterSpacing: 1.1 },
   title: { color: C.ink, fontSize: 23, lineHeight: 28, fontWeight: "900", letterSpacing: -0.5 },

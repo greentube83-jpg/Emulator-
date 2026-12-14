@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { percentile, summarizeStage, TARGET_FRAME_BUDGET_MS } from "../lib/benchmark/metrics";
+import { BENCHMARK_STAGES, isMeasuredReport, percentile, summarizeStage, TARGET_FRAME_BUDGET_MS } from "../lib/benchmark/metrics";
 
 describe("benchmark metrics", () => {
   it("calculates average FPS and p95 frame time from observed intervals", () => {
@@ -29,6 +29,15 @@ describe("benchmark metrics", () => {
     expect(metric.frames).toBe(0);
     expect(metric.averageFps).toBeNull();
     expect(metric.slowFramePercent).toBeNull();
+  });
+
+  it("rejects unmeasured reports and accepts a complete measured report", () => {
+    const stages = BENCHMARK_STAGES.map((stage) => summarizeStage(stage.id, stage.title, stage.durationMs, [8, 9]));
+    const report = { id: "1", startedAt: "2026-12-13", durationMs: 15000, targetRefreshHz: 120, stages };
+    expect(isMeasuredReport(report)).toBe(true);
+    expect(isMeasuredReport({ ...report, stages: stages.map((stage) => ({ ...stage, frames: 0 })) })).toBe(false);
+    expect(isMeasuredReport({ ...report, stages: stages.slice(1) })).toBe(false);
+    expect(isMeasuredReport(null)).toBe(false);
   });
 
   it("returns null for an empty percentile and a sorted p95 for samples", () => {

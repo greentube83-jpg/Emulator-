@@ -42,6 +42,9 @@ jobs:
       - name: Unit tests
         run: pnpm test
 
+      - name: Android UI harness tests
+        run: pnpm test:ui
+
       - name: Lint
         run: pnpm lint
 
@@ -77,6 +80,7 @@ jobs:
           echo "Android application id: $APP_ID"
 
       - name: Build debug APK
+        id: build_apk
         working-directory: android
         run: ./gradlew --no-daemon assembleDebug
 
@@ -125,6 +129,68 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save -camera-back none
           script: bash scripts/android-emulator-smoke.sh
 
+      - name: Summarize emulator evidence
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json, os
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          path = Path("test-results/report.json")
+          if not path.is_file():
+              raise SystemExit(0)
+          report = json.loads(path.read_text(encoding="utf-8"))
+          phase = report.get("phase") or "unknown"
+          outcome = report.get("testOutcome") or "unknown"
+          reason = report.get("failureReason") or report.get("reason") or "No failure reason recorded."
+          summary = f"### Android emulator evidence\n\n- Outcome: `{outcome}`\n- Phase: `{phase}`\n- Detail: {reason}\n"
+          if report.get("artifacts"):
+              summary += "- Captured: " + ", ".join(key for key, value in report["artifacts"].items() if value) + "\n"
+          navigation = Path("test-results/navigation-attempts.json")
+          if navigation.is_file():
+              data = json.loads(navigation.read_text(encoding="utf-8"))
+              summary += f"- Navigation: {data.get('reason', '')}\n- Attempts: {json.dumps(data.get('attempts', []), separators=(',', ':'))[:1200]}\n"
+          hierarchy = Path("test-results/nav-tabs.xml")
+          if hierarchy.is_file() and phase == "sample-tab-navigation":
+              try:
+                  root = ET.parse(hierarchy).getroot()
+                  nodes = []
+                  for node in root.iter("node"):
+                      attrs = node.attrib
+                      text = attrs.get("text", "") or attrs.get("content-desc", "")
+                      resource = attrs.get("resource-id", "")
+                      if any(word in (text + resource).casefold() for word in ("sample", "platform", "benchmark", "framecheck")):
+                          nodes.append({"text": text, "id": resource, "clickable": attrs.get("clickable"), "bounds": attrs.get("bounds")})
+                  summary += f"- UI nodes: {json.dumps(nodes[:15], separators=(',', ':'))[:1200]}\n"
+              except ET.ParseError:
+                  pass
+          if phase == "full-benchmark-run":
+              for name in ("benchmark-complete.xml", "benchmark-stages.xml"):
+                  hierarchy = Path("test-results") / name
+                  if hierarchy.is_file():
+                      try:
+                          root = ET.parse(hierarchy).getroot()
+                          values = []
+                          for node in root.iter("node"):
+                              attrs = node.attrib
+                              text = attrs.get("text", "") or attrs.get("content-desc", "")
+                              resource = attrs.get("resource-id", "")
+                              if any(word in (text + resource).casefold() for word in ("run complete", "saved locally", "frame intervals", "benchmark-stage", "failed")):
+                                  values.append({"text": text, "id": resource})
+                          summary += f"- {name}: {json.dumps(values[:20], separators=(',', ':'))[:1500]}\n"
+                      except ET.ParseError:
+                          pass
+          if os.environ.get("GITHUB_STEP_SUMMARY"):
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as target:
+                  target.write(summary)
+          if outcome == "FAILED":
+              message = f"Android emulator test failed during {phase}: {reason}"
+              message = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+              print(f"::error::{message}")
+          print(summary)
+          PY
+
       - name: Upload emulator evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -135,7 +201,7 @@ jobs:
           retention-days: 30
 
       - name: Upload installable debug APK
-        if: success()
+        if: ${{ !cancelled() && steps.build_apk.outcome == 'success' }}
         uses: actions/upload-artifact@v4
         with:
           name: android-debug-apk-${{ github.run_id }}

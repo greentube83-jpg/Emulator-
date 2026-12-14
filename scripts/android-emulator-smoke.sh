@@ -108,9 +108,15 @@ report = {
         "uiHierarchySha256": digest("window.xml"),
         "screenshotSha256": digest("startup.png"),
         "benchmarkReadyUiSha256": digest("benchmark-ready.xml"),
+        "navigationAttemptsSha256": digest("navigation-attempts.json"),
         "benchmarkCompleteUiSha256": digest("benchmark-complete.xml"),
+        "benchmarkStagesUiSha256": digest("benchmark-stages.xml"),
+        "benchmarkErrorSha256": digest("benchmark-error.txt"),
         "benchmarkCompleteScreenshotSha256": digest("benchmark-complete.png"),
         "benchmarkRestartUiSha256": digest("benchmark-restart.xml"),
+        "benchmarkRestartStatusUiSha256": digest("benchmark-restart-status.xml"),
+        "benchmarkRestartStagesUiSha256": digest("benchmark-restart-stages.xml"),
+        "restartNavigationAttemptsSha256": digest("navigation-restart-attempts.json"),
         "benchmarkRestartScreenshotSha256": digest("benchmark-restart.png"),
         "logcatSha256": digest("logcat.txt"),
     },
@@ -143,70 +149,170 @@ on_error() {
 trap on_error ERR
 
 dump_hierarchy() {
-  local output="$1"
-  adb shell uiautomator dump /sdcard/framecheck-current-window.xml >/dev/null
-  adb pull /sdcard/framecheck-current-window.xml "$RESULTS_DIR/$output" >/dev/null
-  test -s "$RESULTS_DIR/$output"
-  grep -q "<hierarchy" "$RESULTS_DIR/$output"
+  local output="$1" attempt
+  for attempt in 1 2 3; do
+    rm -f "$RESULTS_DIR/$output"
+    if adb shell rm -f /sdcard/framecheck-current-window.xml >/dev/null 2>&1 &&
+       adb shell uiautomator dump /sdcard/framecheck-current-window.xml >/dev/null 2>&1 &&
+       adb pull /sdcard/framecheck-current-window.xml "$RESULTS_DIR/$output" >/dev/null 2>&1 &&
+       test -s "$RESULTS_DIR/$output" && grep -q "<hierarchy" "$RESULTS_DIR/$output"; then
+      return 0
+    fi
+    sleep 1
+  done
+  echo "UIAutomator could not capture a fresh hierarchy for $output" >&2
+  return 1
 }
 
 tap_ui_node() {
   local hierarchy="$1"
   local needle="$2"
+  local test_id="${3:-}"
   local coordinates
-  coordinates="$(python3 - "$RESULTS_DIR/$hierarchy" "$needle" <<'PY'
+  if ! coordinates="$(python3 - "$RESULTS_DIR/$hierarchy" "$needle" "$test_id" <<'PY'
 import re
 import sys
 import xml.etree.ElementTree as ET
 
-path, needle = sys.argv[1:]
+path, needle, test_id = sys.argv[1:]
 root = ET.parse(path).getroot()
-for node in root.iter("node"):
-    attrs = node.attrib
-    if needle not in attrs.get("text", "") and needle not in attrs.get("content-desc", ""):
-        continue
-    match = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", attrs.get("bounds", ""))
+parents = {child: parent for parent in root.iter() for child in parent}
+needle = needle.casefold()
+nodes = list(root.iter("node"))
+if test_id:
+    exact = [node for node in nodes if node.attrib.get("resource-id", "") == test_id or node.attrib.get("resource-id", "").endswith((":" + test_id, "/" + test_id))]
+else:
+    exact = []
+for node in exact + [node for node in nodes if any(needle in node.attrib.get(key, "").casefold() for key in ("text", "content-desc"))]:
+    current = node
+    while current is not None and current.attrib.get("clickable") != "true":
+        current = parents.get(current)
+    target = current if current is not None else node
+    match = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", target.attrib.get("bounds", ""))
     if not match:
         continue
     left, top, right, bottom = map(int, match.groups())
     if right <= left or bottom <= top:
         continue
-    print(f"{(left + right) // 2},{(top + bottom) // 2}")
+    x, y = (left + right) // 2, (top + bottom) // 2
+    if test_id == "benchmark-run-button":
+        root_node = root.find(".//node")
+        root_bounds = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", root_node.attrib.get("bounds", "") if root_node is not None else "")
+        if root_bounds and y >= int(root_bounds.group(4)):
+            continue
+        obscured = False
+        for candidate in nodes:
+            if candidate.attrib.get("resource-id", "").endswith("tab-sample-test"):
+                tab_bounds = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", candidate.attrib.get("bounds", ""))
+                if tab_bounds and y >= int(tab_bounds.group(2)):
+                    obscured = True
+                    break
+        if obscured:
+            continue
+    print(f"{x},{y}")
     break
 else:
     raise SystemExit(f"UI node containing {needle!r} not found in {path}")
 PY
-)"
+)"; then
+    return 1
+  fi
   local x="${coordinates%,*}"
   local y="${coordinates#*,}"
   adb shell input tap "$x" "$y"
 }
 
-assert_completed_benchmark() {
-  local hierarchy="$1"
-  python3 - "$RESULTS_DIR/$hierarchy" <<'PY'
-import re
+scroll_down() {
+  local coordinates
+  coordinates="$(python3 - "$RESULTS_DIR/screen-size.txt" <<'PY'
+import re, sys
+from pathlib import Path
+text = Path(sys.argv[1]).read_text(encoding="utf-8")
+match = re.findall(r"(\d+)x(\d+)", text)
+if not match:
+    raise SystemExit("Could not determine emulator screen size")
+width, height = map(int, match[-1])
+print(f"{width // 2} {height * 7 // 10} {width // 2} {height * 3 // 10} 350")
+PY
+)"
+  adb shell input swipe $coordinates
+}
+
+wait_for_benchmark() {
+  local attempt
+  for attempt in {1..35}; do
+    if dump_hierarchy "benchmark-complete.xml"; then
+      if python3 - "$RESULTS_DIR/benchmark-complete.xml" "$RESULTS_DIR/benchmark-error.txt" <<'PY'
+import sys
+from pathlib import Path
+import xml.etree.ElementTree as ET
+root = ET.parse(sys.argv[1]).getroot()
+values = list(dict.fromkeys(node.attrib.get(key, "") for node in root.iter("node") for key in ("text", "content-desc") if node.attrib.get(key, "")))
+texts = "\n".join(values).casefold()
+if "run failed" in texts or "save failed" in texts:
+    detail = " | ".join(value for value in values if any(word in value.casefold() for word in ("failed", "error", "shader", "opengl", "webgl", "frame", "saved", "uniform")))[:1000]
+    Path(sys.argv[2]).write_text(detail + "\n", encoding="utf-8")
+    print("Benchmark failed: " + detail, file=sys.stderr)
+    raise SystemExit(2)
+raise SystemExit(0 if "run complete" in texts and "saved locally" in texts else 1)
+PY
+      then
+        return 0
+      else
+        local status=$?
+        if [[ "$status" == 2 ]]; then return 2; fi
+      fi
+    fi
+    sleep 1
+  done
+  echo "Benchmark did not report completion and a saved report within 35 seconds" >&2
+  return 1
+}
+
+capture_report_status() {
+  local output="$1" marker="$2" test_id="${3:-}" attempt
+  for attempt in 1 2 3 4; do
+    if dump_hierarchy "$output" && python3 - "$RESULTS_DIR/$output" "$marker" "$test_id" <<'PY'
 import sys
 import xml.etree.ElementTree as ET
-
 root = ET.parse(sys.argv[1]).getroot()
-texts = [node.attrib.get("text", "") for node in root.iter("node")]
-joined = "\n".join(texts)
-required = [
-    "RUN COMPLETE",
-    "SAVED LOCALLY",
-    "GPU / render load",
-    "Animation smoothness",
-    "3D avatar scene",
-]
-missing = [label for label in required if label not in joined]
-if missing:
-    raise SystemExit(f"Benchmark UI is missing expected completed-report labels: {missing}")
-counts = [int(value.replace(",", "")) for value in re.findall(r"([0-9][0-9,]*) frame intervals\s*·\s*5s", joined)]
-if len(counts) != 3 or any(value <= 0 for value in counts):
-    raise SystemExit(f"Expected three measured 5-second stages with samples; got {counts}")
-print(f"Completed benchmark verified with frame counts: {counts}")
+texts = "\n".join(node.attrib.get(key, "") for node in root.iter("node") for key in ("text", "content-desc")).casefold()
+ids = {node.attrib.get("resource-id", "").split("/")[-1] for node in root.iter("node")}
+raise SystemExit(0 if sys.argv[2].casefold() in texts or (sys.argv[3] and sys.argv[3] in ids) else 1)
 PY
+    then
+      return 0
+    fi
+    scroll_down
+    sleep 1
+  done
+  return 1
+}
+
+capture_stage_rows() {
+  local output="$1" attempt
+  for attempt in 1 2 3 4; do
+    if dump_hierarchy "$output" && python3 - "$RESULTS_DIR/$output" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+root = ET.parse(sys.argv[1]).getroot()
+ids = {node.attrib.get("resource-id", "").split("/")[-1] for node in root.iter("node")}
+texts = "\n".join(node.attrib.get(key, "") for node in root.iter("node") for key in ("text", "content-desc")).casefold()
+required_ids = {"benchmark-stage-gpu", "benchmark-stage-motion", "benchmark-stage-avatar3d"}
+required_text = ("gpu / render load", "animation smoothness", "3d avatar scene")
+raise SystemExit(0 if required_ids <= ids or all(label in texts for label in required_text) else 1)
+PY
+    then
+      return 0
+    fi
+    scroll_down
+    sleep 1
+  done
+  return 1
+}
+
+assert_completed_benchmark() {
+  python3 scripts/benchmark_evidence.py --status complete "$@"
 }
 
 phase="emulator-metadata"
@@ -269,20 +375,68 @@ fi
 startup_surface_ok=true
 
 phase="sample-tab-navigation"
-if ! python3 scripts/ui_navigate.py --results-dir "$RESULTS_DIR" --label "Sample Test" --ready "START FULL SUITE"; then
+if ! python3 scripts/ui_navigate.py --results-dir "$RESULTS_DIR" --label "Sample Test" --test-id "tab-sample-test" --ready "ON-DEVICE GRAPHICS TEST" --ready-test-id "benchmark-screen-title"; then
   failure_reason="Sample Test tab did not reach the benchmark screen; see navigation-attempts.json"
+  if [[ -s "$RESULTS_DIR/navigation-attempts.json" ]]; then
+    failure_reason="$failure_reason: $(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("reason", "")); print(json.dumps(d.get("attempts", []), separators=(",", ":")))' "$RESULTS_DIR/navigation-attempts.json")"
+  fi
   false
 fi
 benchmark_navigation_ok=true
 
 phase="full-benchmark-run"
-tap_ui_node "benchmark-ready.xml" "START FULL SUITE"
-sleep 20
-dump_hierarchy "benchmark-complete.xml"
-adb shell screencap -p /sdcard/framecheck-benchmark-complete.png
-adb pull /sdcard/framecheck-benchmark-complete.png "$RESULTS_DIR/benchmark-complete.png" >/dev/null
-test -s "$RESULTS_DIR/benchmark-complete.png"
-assert_completed_benchmark "benchmark-complete.xml"
+button_tapped=false
+for attempt in 1 2 3 4; do
+  if tap_ui_node "benchmark-ready.xml" "START FULL SUITE" "benchmark-run-button"; then
+    button_tapped=true
+    break
+  fi
+  if ! scroll_down; then
+    failure_reason="Could not scroll to the START FULL SUITE button"
+    false
+  fi
+  sleep 1
+  if ! dump_hierarchy "benchmark-ready.xml"; then
+    failure_reason="Could not refresh the hierarchy while looking for START FULL SUITE"
+    false
+  fi
+done
+if [[ "$button_tapped" != true ]]; then
+  failure_reason="START FULL SUITE button was not reachable; see benchmark-ready.xml"
+  false
+fi
+if wait_for_benchmark; then
+  :
+else
+  status=$?
+  if [[ "$status" == 2 ]]; then
+    failure_reason="Benchmark reported RUN FAILED or SAVE FAILED; see benchmark-complete.xml and logcat.txt"
+    if [[ -s "$RESULTS_DIR/benchmark-error.txt" ]]; then
+      failure_reason="$failure_reason: $(cat "$RESULTS_DIR/benchmark-error.txt")"
+    fi
+  else
+    failure_reason="Benchmark did not report completion and a saved report; see benchmark-complete.xml and logcat.txt"
+  fi
+  false
+fi
+if ! capture_stage_rows "benchmark-stages.xml"; then
+  failure_reason="Completed benchmark did not expose all three stage rows; see benchmark-stages.xml"
+  false
+fi
+if ! adb shell screencap -p /sdcard/framecheck-benchmark-complete.png; then
+  failure_reason="Could not capture the completed benchmark screenshot"
+  false
+fi
+if ! adb pull /sdcard/framecheck-benchmark-complete.png "$RESULTS_DIR/benchmark-complete.png" >/dev/null || [[ ! -s "$RESULTS_DIR/benchmark-complete.png" ]]; then
+  failure_reason="Could not pull the completed benchmark screenshot"
+  false
+fi
+if ! assertion_detail="$(assert_completed_benchmark "$RESULTS_DIR/benchmark-complete.xml" "$RESULTS_DIR/benchmark-stages.xml" 2>&1)"; then
+  failure_reason="Completed benchmark assertion failed: $assertion_detail"
+  echo "$failure_reason" >&2
+  false
+fi
+printf '%s\n' "$assertion_detail"
 benchmark_run_ok=true
 sleep 2
 
@@ -291,26 +445,24 @@ adb shell am force-stop "$APP_ID"
 adb shell monkey -p "$APP_ID" -c android.intent.category.LAUNCHER 1 | tee "$RESULTS_DIR/restart-launch.txt"
 sleep 4
 dump_hierarchy "post-restart-window.xml"
-tap_ui_node "post-restart-window.xml" "Sample Test"
-sleep 4
-dump_hierarchy "benchmark-restart.xml"
-python3 - "$RESULTS_DIR/benchmark-restart.xml" <<'PY'
-import re
-import sys
-import xml.etree.ElementTree as ET
-
-root = ET.parse(sys.argv[1]).getroot()
-texts = [node.attrib.get("text", "") for node in root.iter("node")]
-joined = "\n".join(texts)
-required = ["LAST REPORT", "GPU / render load", "Animation smoothness", "3D avatar scene"]
-missing = [label for label in required if label not in joined]
-if missing:
-    raise SystemExit(f"Persisted benchmark report did not reload after app restart: missing {missing}")
-counts = [int(value.replace(",", "")) for value in re.findall(r"([0-9][0-9,]*) frame intervals\s*·\s*5s", joined)]
-if len(counts) != 3 or any(value <= 0 for value in counts):
-    raise SystemExit(f"Persisted report does not contain three measured stages: {counts}")
-print(f"Persisted report reloaded with frame counts: {counts}")
-PY
+if ! python3 scripts/ui_navigate.py --results-dir "$RESULTS_DIR" --label "Sample Test" --test-id "tab-sample-test" --ready "ON-DEVICE GRAPHICS TEST" --ready-test-id "benchmark-screen-title" --output "benchmark-restart.xml" --attempts-file "navigation-restart-attempts.json"; then
+  failure_reason="Sample Test tab did not reopen after restart; see navigation-restart-attempts.json"
+  false
+fi
+if ! capture_report_status "benchmark-restart-status.xml" "LAST REPORT" "benchmark-report-status"; then
+  failure_reason="Persisted benchmark did not display LAST REPORT after restart; see benchmark-restart-status.xml"
+  false
+fi
+if ! capture_stage_rows "benchmark-restart-stages.xml"; then
+  failure_reason="Persisted benchmark did not expose all three stage rows after restart; see benchmark-restart-stages.xml"
+  false
+fi
+if ! assertion_detail="$(python3 scripts/benchmark_evidence.py --status restart "$RESULTS_DIR/benchmark-restart.xml" "$RESULTS_DIR/benchmark-restart-status.xml" "$RESULTS_DIR/benchmark-restart-stages.xml" 2>&1)"; then
+  failure_reason="Persisted benchmark assertion failed: $assertion_detail"
+  echo "$failure_reason" >&2
+  false
+fi
+printf '%s\n' "$assertion_detail"
 adb shell screencap -p /sdcard/framecheck-benchmark-restart.png
 adb pull /sdcard/framecheck-benchmark-restart.png "$RESULTS_DIR/benchmark-restart.png" >/dev/null
 test -s "$RESULTS_DIR/benchmark-restart.png"

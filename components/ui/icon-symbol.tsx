@@ -40,5 +40,5 @@ export function IconSymbol({
 }) {
   // React Native's ColorValue (what tabBarIcon passes) is wider than the vector-icons typing;
   // the value is forwarded unchanged to the underlying Text style.
-  return <MaterialIcons color={color as MaterialIconColor} size={size} name={MAPPING[name]} style={style} />;
+  return <MaterialIcons accessible={false} color={color as MaterialIconColor} size={size} name={MAPPING[name]} style={style} />;
 }

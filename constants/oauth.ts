@@ -28,28 +28,19 @@ export const OWNER_NAME = env.ownerName;
 export const API_BASE_URL = env.apiBaseUrl;
 
 /**
- * Get the API base URL, deriving from current hostname if not set.
- * Metro runs on 8081, API server runs on 3000.
- * URL pattern: https://PORT-sandboxid.region.domain
+ * Use the current web origin by default. Metro proxies /api to Express in
+ * development; a deployed web host can proxy the same paths to the API.
+ * Native clients must configure EXPO_PUBLIC_API_BASE_URL for an API host.
  */
 export function getApiBaseUrl(): string {
-  // If API_BASE_URL is set, use it
-  if (API_BASE_URL) {
-    return API_BASE_URL.replace(/\/$/, "");
+  const base = API_BASE_URL.replace(/\/$/, "");
+  if (ReactNative.Platform.OS === "web" && base) {
+    try {
+      const { hostname } = new URL(base);
+      if (["localhost", "127.0.0.1", "[::1]"].includes(hostname)) return "";
+    } catch { /* Relative URLs are already same-origin. */ }
   }
-
-  // On web, derive from current hostname by replacing port 8081 with 3000
-  if (ReactNative.Platform.OS === "web" && typeof window !== "undefined" && window.location) {
-    const { protocol, hostname } = window.location;
-    // Pattern: 8081-sandboxid.region.domain -> 3000-sandboxid.region.domain
-    const apiHostname = hostname.replace(/^8081-/, "3000-");
-    if (apiHostname !== hostname) {
-      return `${protocol}//${apiHostname}`;
-    }
-  }
-
-  // Fallback to empty (will use relative URL)
-  return "";
+  return base;
 }
 
 export const SESSION_TOKEN_KEY = "app_session_token";

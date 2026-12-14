@@ -1,19 +1,40 @@
-import { Asset } from "expo-asset";
 import { GLView, type ExpoWebGLRenderingContext } from "expo-gl";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Platform, StyleSheet, Text, View } from "react-native";
 
 import type { BenchmarkStageId } from "@/lib/benchmark/metrics";
-
-const AVATAR_STORAGE_PATH = "/manus-storage/public/async-images/MBeFtw3tOmyjsQabi4Lvu6/image-1.webp";
-const API_ORIGIN = process.env.EXPO_PUBLIC_API_BASE_URL;
-const AVATAR_TEXTURE_URI = API_ORIGIN ? new URL(AVATAR_STORAGE_PATH, API_ORIGIN).toString() : null;
+import {
+  AVATAR_TEXTURE_SIZE,
+  AVATAR_VERTICES,
+  FILL_VERTICES,
+  FRAGMENT_SHADER,
+  VERTEX_SHADER,
+  createAvatarPixels,
+  geometryForMode,
+} from "@/lib/benchmark/graphics";
 
 type Props = {
   mode: BenchmarkStageId | null;
   onFrame: (timestampMs: number) => void;
   onRendererInfo: (renderer: string, version: string) => void;
+  onError: (message: string) => void;
 };
+
+class GraphicsBoundary extends Component<{ children: ReactNode; onError: (message: string) => void }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: Error) {
+    this.props.onError(error.message);
+  }
+
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
 
 type GLProgramInfo = {
   program: WebGLProgram;
@@ -25,63 +46,6 @@ type GLProgramInfo = {
   aspect: WebGLUniformLocation | null;
   rotation: WebGLUniformLocation | null;
 };
-
-const VERTEX_SHADER = `
-attribute vec3 aPosition;
-attribute vec2 aUv;
-uniform float uTime;
-uniform float uAspect;
-uniform float uTouchRotation;
-uniform int uMode;
-varying vec2 vUv;
-void main() {
-  vUv = aUv;
-  vec3 p = aPosition;
-  if (uMode == 2) {
-    float angle = uTime * 0.38 + uTouchRotation;
-    float x = p.x * cos(angle) + p.z * sin(angle);
-    float z = -p.x * sin(angle) + p.z * cos(angle);
-    float depth = 2.85 + z;
-    gl_Position = vec4(x * 1.46 / uAspect, p.y * 1.7, z * 0.2, depth);
-  } else {
-    gl_Position = vec4(p.xy, 0.0, 1.0);
-  }
-}
-`;
-
-const FRAGMENT_SHADER = `
-precision highp float;
-uniform float uTime;
-uniform int uMode;
-uniform sampler2D uTexture;
-varying vec2 vUv;
-void main() {
-  if (uMode == 2) {
-    vec4 photo = texture2D(uTexture, vUv);
-    float key = 0.88 + 0.12 * (1.0 - vUv.y);
-    gl_FragColor = vec4(photo.rgb * key, photo.a);
-    return;
-  }
-  vec2 uv = vUv;
-  float complexity = 0.0;
-  int count = uMode == 0 ? 8 : 4;
-  for (int i = 0; i < 8; i++) {
-    if (i < count) {
-      float fi = float(i);
-      vec2 q = uv + vec2(sin(uTime * 0.63 + fi) * 0.003, cos(uTime * 0.31 + fi * 1.9) * 0.003);
-      complexity += sin(dot(q, q) * (18.0 + fi) + uTime * (1.4 + fi * 0.025));
-    }
-  }
-  if (uMode == 1) {
-    float band = smoothstep(0.018, 0.0, abs(fract(uv.y * 7.0 - uTime * 0.34) - 0.5));
-    complexity += band * 2.5;
-  }
-  float glow = 0.5 + 0.5 * sin(complexity * 0.24 + uTime * 0.7);
-  vec3 base = mix(vec3(0.14, 0.28, 0.38), vec3(0.36, 0.70, 0.78), glow);
-  float vignette = 1.0 - smoothstep(0.45, 0.9, length(uv - 0.5));
-  gl_FragColor = vec4(base * vignette, 1.0);
-}
-`;
 
 function compileShader(gl: ExpoWebGLRenderingContext, type: number, source: string) {
   const shader = gl.createShader(type);
@@ -124,129 +88,130 @@ function createProgram(gl: ExpoWebGLRenderingContext): GLProgramInfo {
 }
 
 function createQuad(gl: ExpoWebGLRenderingContext, info: GLProgramInfo) {
-  const avatarVertices = new Float32Array([
-    -0.61, -0.95, 0.0, 0.0, 1.0,
-    0.61, -0.95, 0.0, 1.0, 1.0,
-    -0.61, 0.95, 0.0, 0.0, 0.0,
-    0.61, 0.95, 0.0, 1.0, 0.0,
-  ]);
-  const fillVertices = new Float32Array([
-    -1.0, -1.0, 0.0, 0.0, 1.0,
-    1.0, -1.0, 0.0, 1.0, 1.0,
-    -1.0, 1.0, 0.0, 0.0, 0.0,
-    1.0, 1.0, 0.0, 1.0, 0.0,
-  ]);
   const buffer = gl.createBuffer();
   if (!buffer) throw new Error("OpenGL could not allocate a vertex buffer");
-  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-  gl.bufferData(gl.ARRAY_BUFFER, avatarVertices, gl.STATIC_DRAW);
-  gl.enableVertexAttribArray(info.position);
-  gl.vertexAttribPointer(info.position, 3, gl.FLOAT, false, 20, 0);
-  gl.enableVertexAttribArray(info.uv);
-  gl.vertexAttribPointer(info.uv, 2, gl.FLOAT, false, 20, 12);
-  return () => gl.bufferData(gl.ARRAY_BUFFER, fillVertices, gl.STATIC_DRAW);
+  let current: "avatar" | "fill" | null = null;
+  const setGeometry = (geometry: "avatar" | "fill") => {
+    if (current === geometry) return;
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, geometry === "avatar" ? AVATAR_VERTICES : FILL_VERTICES, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(info.position);
+    gl.vertexAttribPointer(info.position, 3, gl.FLOAT, false, 20, 0);
+    gl.enableVertexAttribArray(info.uv);
+    gl.vertexAttribPointer(info.uv, 2, gl.FLOAT, false, 20, 12);
+    current = geometry;
+  };
+  setGeometry("avatar");
+  return { buffer, setGeometry };
 }
 
-async function loadAvatarTexture(gl: ExpoWebGLRenderingContext) {
+function createAvatarTexture(gl: ExpoWebGLRenderingContext) {
   const texture = gl.createTexture();
-  if (!texture) return null;
+  if (!texture) throw new Error("OpenGL could not allocate a texture");
   gl.bindTexture(gl.TEXTURE_2D, texture);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([108, 139, 154, 255]));
-  if (!AVATAR_TEXTURE_URI) return texture;
-  try {
-    const asset = Asset.fromURI(AVATAR_TEXTURE_URI);
-    await asset.downloadAsync();
-    if (asset.localUri) {
-      gl.bindTexture(gl.TEXTURE_2D, texture);
-      // Expo GL supports a localUri texture source; the SDK declaration omits that Expo extension.
-      const localImage = { localUri: asset.localUri } as unknown as TexImageSource;
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, localImage);
-    }
-  } catch (error) {
-    console.warn("FrameCheck avatar texture unavailable; using the procedural fallback.", error);
-  }
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, AVATAR_TEXTURE_SIZE, AVATAR_TEXTURE_SIZE, 0, gl.RGBA, gl.UNSIGNED_BYTE, createAvatarPixels());
   return texture;
 }
 
-export function GLBenchmarkView({ mode, onFrame, onRendererInfo }: Props) {
+export function GLBenchmarkView({ mode, onFrame, onRendererInfo, onError }: Props) {
   const modeRef = useRef(mode);
   const onFrameRef = useRef(onFrame);
   const onInfoRef = useRef(onRendererInfo);
+  const onErrorRef = useRef(onError);
   const [webglError, setWebglError] = useState<string | null>(null);
   const frameRef = useRef<number | null>(null);
-  const rebindFillRef = useRef<(() => void) | null>(null);
+  const geometryRef = useRef<ReturnType<typeof createQuad> | null>(null);
   const programRef = useRef<GLProgramInfo | null>(null);
   const textureRef = useRef<WebGLTexture | null>(null);
   const contextRef = useRef<ExpoWebGLRenderingContext | null>(null);
+  const failedRef = useRef(false);
   const rotationRef = useRef(0);
   const lastTouchXRef = useRef<number | null>(null);
 
   useEffect(() => { modeRef.current = mode; }, [mode]);
   useEffect(() => { onFrameRef.current = onFrame; }, [onFrame]);
   useEffect(() => { onInfoRef.current = onRendererInfo; }, [onRendererInfo]);
+  useEffect(() => { onErrorRef.current = onError; }, [onError]);
+
+  const reportError = useCallback((error: unknown) => {
+    if (failedRef.current) return;
+    failedRef.current = true;
+    if (frameRef.current != null) cancelAnimationFrame(frameRef.current);
+    frameRef.current = null;
+    const message = error instanceof Error ? error.message : "OpenGL initialization failed";
+    setWebglError(message);
+    onErrorRef.current(message);
+    console.error("FrameCheck GL failed", error);
+  }, []);
 
   const drawFrame = useCallback((gl: ExpoWebGLRenderingContext, timestamp: number) => {
     const info = programRef.current;
-    if (!info) return;
+    if (!info || failedRef.current) return false;
     const active = modeRef.current;
-    const modeIndex = active === "gpu" ? 0 : active === "motion" ? 1 : 2;
-    gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
-    gl.clearColor(0.06, 0.10, 0.14, 1);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    gl.useProgram(info.program);
-    gl.uniform1f(info.time, timestamp * 0.001);
-    gl.uniform1i(info.mode, modeIndex);
-    gl.uniform1f(info.aspect, Math.max(1, gl.drawingBufferWidth / Math.max(1, gl.drawingBufferHeight)));
-    gl.uniform1f(info.rotation, rotationRef.current);
-    if (info.texture) gl.uniform1i(info.texture, 0);
-    gl.activeTexture(gl.TEXTURE0);
-    if (textureRef.current) gl.bindTexture(gl.TEXTURE_2D, textureRef.current);
-    if (active === "gpu" || active === "motion") rebindFillRef.current?.();
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    gl.flush();
-    gl.endFrameEXP();
-  }, []);
+    try {
+      const modeIndex = active === "gpu" ? 0 : active === "motion" ? 1 : 2;
+      gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
+      gl.clearColor(0.06, 0.10, 0.14, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.useProgram(info.program);
+      gl.uniform1f(info.time, timestamp * 0.001);
+      gl.uniform1i(info.mode, modeIndex);
+      gl.uniform1f(info.aspect, Math.max(1, gl.drawingBufferWidth / Math.max(1, gl.drawingBufferHeight)));
+      gl.uniform1f(info.rotation, rotationRef.current);
+      if (info.texture !== null) gl.uniform1i(info.texture, 0);
+      gl.activeTexture(gl.TEXTURE0);
+      if (textureRef.current) gl.bindTexture(gl.TEXTURE_2D, textureRef.current);
+      geometryRef.current?.setGeometry(geometryForMode(active));
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.flush();
+      gl.endFrameEXP();
+      return true;
+    } catch (error) {
+      reportError(error);
+      return false;
+    }
+  }, [reportError]);
 
   const startLoop = useCallback((gl: ExpoWebGLRenderingContext) => {
-    if (frameRef.current != null) return;
+    if (frameRef.current != null || failedRef.current) return;
     const tick = (timestamp: number) => {
       frameRef.current = null;
       if (!modeRef.current) {
         drawFrame(gl, timestamp);
         return;
       }
-      onFrameRef.current(timestamp);
-      drawFrame(gl, timestamp);
-      frameRef.current = requestAnimationFrame(tick);
+      if (drawFrame(gl, timestamp)) {
+        onFrameRef.current(timestamp);
+        frameRef.current = requestAnimationFrame(tick);
+      }
     };
     frameRef.current = requestAnimationFrame(tick);
   }, [drawFrame]);
 
-  const onContextCreate = useCallback(async (gl: ExpoWebGLRenderingContext) => {
+  const onContextCreate = useCallback((gl: ExpoWebGLRenderingContext) => {
     contextRef.current = gl;
     try {
       const info = createProgram(gl);
       programRef.current = info;
-      rebindFillRef.current = createQuad(gl, info);
-      textureRef.current = await loadAvatarTexture(gl);
+      geometryRef.current = createQuad(gl, info);
+      textureRef.current = createAvatarTexture(gl);
       const renderer = String(gl.getParameter(gl.RENDERER) ?? "Unknown renderer");
       const version = String(gl.getParameter(gl.VERSION) ?? "Unknown OpenGL version");
       onInfoRef.current(renderer, version);
       drawFrame(gl, performance.now());
       if (modeRef.current) startLoop(gl);
     } catch (error) {
-      setWebglError(error instanceof Error ? error.message : "OpenGL initialization failed");
-      console.error("FrameCheck GL setup failed", error);
+      reportError(error);
     }
-  }, [drawFrame, startLoop]);
+  }, [drawFrame, reportError, startLoop]);
 
   useEffect(() => {
     const gl = contextRef.current;
-    if (!gl || !programRef.current) return;
+    if (!gl || !programRef.current || failedRef.current) return;
     if (mode) startLoop(gl);
     else {
       if (frameRef.current != null) cancelAnimationFrame(frameRef.current);
@@ -260,6 +225,7 @@ export function GLBenchmarkView({ mode, onFrame, onRendererInfo }: Props) {
     const gl = contextRef.current;
     if (gl) {
       if (textureRef.current) gl.deleteTexture(textureRef.current);
+      if (geometryRef.current) gl.deleteBuffer(geometryRef.current.buffer);
       if (programRef.current) gl.deleteProgram(programRef.current.program);
     }
   }, []);
@@ -280,7 +246,13 @@ export function GLBenchmarkView({ mode, onFrame, onRendererInfo }: Props) {
       }}
       onResponderRelease={() => { lastTouchXRef.current = null; }}
     >
-      <GLView style={styles.gl} onContextCreate={onContextCreate} />
+      <GraphicsBoundary onError={(message) => reportError(new Error(message))}>
+        <GLView
+          style={styles.gl}
+          onContextCreate={onContextCreate}
+          {...(Platform.OS === "web" ? { onContextLost: () => reportError(new Error("The graphics context was lost; restart the benchmark.")) } : {})}
+        />
+      </GraphicsBoundary>
       {webglError ? (
         <View style={styles.errorPanel} pointerEvents="none">
           <Text style={styles.errorTitle}>Graphics context unavailable</Text>

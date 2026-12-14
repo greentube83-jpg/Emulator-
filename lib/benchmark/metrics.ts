@@ -53,6 +53,18 @@ export type BenchmarkReport = {
   stages: StageMetric[];
 };
 
+export function isMeasuredReport(value: unknown): value is BenchmarkReport {
+  if (!value || typeof value !== "object") return false;
+  const report = value as Partial<BenchmarkReport>;
+  return typeof report.id === "string" && typeof report.startedAt === "string" &&
+    typeof report.durationMs === "number" && typeof report.targetRefreshHz === "number" &&
+    Array.isArray(report.stages) && report.stages.length === BENCHMARK_STAGES.length &&
+    BENCHMARK_STAGES.every((stage, index) => {
+      const metric = report.stages?.[index];
+      return metric?.stageId === stage.id && Number.isFinite(metric.frames) && metric.frames > 0;
+    });
+}
+
 export function percentile(values: number[], quantile: number): number | null {
   if (values.length === 0) return null;
   const sorted = [...values].filter(Number.isFinite).sort((a, b) => a - b);

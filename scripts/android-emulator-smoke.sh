@@ -322,6 +322,44 @@ PY
   return 1
 }
 
+diagnose_restart_failure() {
+  {
+    echo "=== restart diagnosis ($(date -u +%Y-%m-%dT%H:%M:%SZ)) ==="
+    echo "--- app process (pidof) ---"
+    adb shell pidof "$APP_ID" 2>&1 || true
+    echo "--- app data directory (run-as, debug build) ---"
+    adb shell "run-as $APP_ID ls -la databases" 2>&1 || true
+    echo "--- AsyncStorage tables (run-as sqlite3; errors are expected if sqlite3 is absent) ---"
+    adb shell "run-as $APP_ID sqlite3 databases/RKStorage 'SELECT name FROM sqlite_master WHERE type=\"table\";'" 2>&1 || true
+    echo "--- AsyncStorage keys ---"
+    adb shell "run-as $APP_ID sqlite3 databases/RKStorage 'SELECT key FROM catalystLocalStorage;'" 2>&1 || true
+    echo "--- persisted report row length (empty means the key is absent) ---"
+    adb shell "run-as $APP_ID sqlite3 databases/RKStorage \"SELECT length(value) FROM catalystLocalStorage WHERE key='framecheck:last-report:v1';\"" 2>&1 || true
+    echo "--- persisted report head ---"
+    adb shell "run-as $APP_ID sqlite3 databases/RKStorage \"SELECT substr(value,1,300) FROM catalystLocalStorage WHERE key='framecheck:last-report:v1';\"" 2>&1 || true
+    echo "--- captured UI state ---"
+    python3 - "$RESULTS_DIR/benchmark-restart-status.xml" "$RESULTS_DIR/benchmark-restart.xml" "$RESULTS_DIR/benchmark-restart-stages.xml" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+
+STATUSES = {"LAST REPORT", "AWAITING RUN", "SAVING…", "SAVED LOCALLY", "SAVE FAILED", "RUN COMPLETE", "CAPTURING", "RUN FAILED", "READY TO MEASURE"}
+for path in sys.argv[1:]:
+    try:
+        root = ET.parse(path).getroot()
+    except (OSError, ET.ParseError):
+        print(f"{path}: unreadable")
+        continue
+    values = [v for n in root.iter("node") for k in ("text", "content-desc") if (v := n.attrib.get(k, ""))]
+    ids = sorted(i for i in (n.attrib.get("resource-id", "").split("/")[-1] for n in root.iter("node")) if i.startswith("benchmark-"))
+    print(f"{path.split('/')[-1]}: status labels: {sorted(set(values) & STATUSES)}")
+    print(f"{path.split('/')[-1]}: benchmark-* ids: {ids}")
+    print(f"{path.split('/')[-1]}: first 40 texts: {' | '.join(values[:40])}")
+PY
+    echo "--- logcat tail (app + storage relevant) ---"
+    adb logcat -d -v threadtime 2>/dev/null | grep -E "ReactNativeJS|AndroidRuntime|AsyncStorage|RKStorage|SQLite|FATAL EXCEPTION|Fatal signal" | tail -60 || true
+  } 2>&1 | tee "$RESULTS_DIR/restart-diagnosis.txt" >&2
+}
+
 assert_completed_benchmark() {
   python3 scripts/benchmark_evidence.py --status complete "$@"
 }
@@ -453,19 +491,23 @@ sleep 2
 
 phase="persisted-report-restart-check"
 adb shell am force-stop "$APP_ID"
+sleep 1
 adb shell monkey -p "$APP_ID" -c android.intent.category.LAUNCHER 1 | tee "$RESULTS_DIR/restart-launch.txt"
 sleep 4
 dump_hierarchy "post-restart-window.xml"
 if ! python3 scripts/ui_navigate.py --results-dir "$RESULTS_DIR" --label "Sample Test" --test-id "tab-sample-test" --ready "ON-DEVICE GRAPHICS TEST" --ready-test-id "benchmark-screen-title" --output "benchmark-restart.xml" --attempts-file "navigation-restart-attempts.json"; then
+  diagnose_restart_failure
   failure_reason="Sample Test tab did not reopen after restart; see navigation-restart-attempts.json"
   false
 fi
 if ! capture_report_status "benchmark-restart-status.xml" "LAST REPORT" "benchmark-report-status"; then
-  failure_reason="Persisted benchmark did not display LAST REPORT after restart; see benchmark-restart-status.xml"
+  diagnose_restart_failure
+  failure_reason="Persisted benchmark did not display LAST REPORT after restart; see benchmark-restart-status.xml and restart-diagnosis.txt"
   false
 fi
 if ! capture_stage_rows "benchmark-restart-stages.xml"; then
-  failure_reason="Persisted benchmark did not expose all three stage rows after restart; see benchmark-restart-stages.xml"
+  diagnose_restart_failure
+  failure_reason="Persisted benchmark did not expose all three measured stage rows after restart; see benchmark-restart-stages.xml and restart-diagnosis.txt"
   false
 fi
 if ! assertion_detail="$(python3 scripts/benchmark_evidence.py --status restart "$RESULTS_DIR/benchmark-restart.xml" "$RESULTS_DIR/benchmark-restart-status.xml" "$RESULTS_DIR/benchmark-restart-stages.xml" 2>&1)"; then

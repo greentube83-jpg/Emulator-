@@ -39,15 +39,42 @@ export function useBenchmark() {
 
   useEffect(() => {
     let alive = true;
-    AsyncStorage.getItem(LAST_REPORT_KEY)
-      .then((raw) => {
-        if (alive && raw) {
-          const report: unknown = JSON.parse(raw);
-          if (isMeasuredReport(report)) setLastReport(report);
-        }
-      })
-      .catch(() => undefined)
-      .finally(() => alive && setStorageReady(true));
+    let attempt = 0;
+    // The persisted report is reloaded asynchronously after process restart.
+    // Every failure mode is logged (visible as ReactNativeJS in logcat) and
+    // transient native read failures are retried a bounded number of times;
+    // a silent swallow here made a restart check fail with no diagnosis.
+    const load = () => {
+      attempt += 1;
+      AsyncStorage.getItem(LAST_REPORT_KEY)
+        .then((raw) => {
+          if (!alive) return;
+          if (raw) {
+            try {
+              const report: unknown = JSON.parse(raw);
+              if (isMeasuredReport(report)) {
+                setLastReport(report);
+                return;
+              }
+              console.warn("[benchmark] persisted report did not pass validation");
+            } catch {
+              console.warn("[benchmark] persisted report was not valid JSON");
+            }
+          } else {
+            console.warn("[benchmark] no persisted report found (attempt " + attempt + ")");
+          }
+          if (attempt < 3) setTimeout(load, 1500);
+        })
+        .catch((error: unknown) => {
+          if (!alive) return;
+          console.warn("[benchmark] failed to read persisted report", error);
+          if (attempt < 3) setTimeout(load, 1500);
+        })
+        .finally(() => {
+          if (alive) setStorageReady(true);
+        });
+    };
+    load();
     return () => { alive = false; };
   }, []);
 
@@ -149,9 +176,22 @@ export function useBenchmark() {
         stages: updated,
       };
       setLastReport(report);
-      void AsyncStorage.setItem(LAST_REPORT_KEY, JSON.stringify(report))
-        .then(() => { if (runIdRef.current === currentRun) setSaveStatus("saved"); })
-        .catch(() => { if (runIdRef.current === currentRun) setSaveStatus("error"); });
+      void (async () => {
+        try {
+          const payload = JSON.stringify(report);
+          await AsyncStorage.setItem(LAST_REPORT_KEY, payload);
+          // Read the report back so "SAVED LOCALLY" means the data is
+          // durably readable, not just that the write promise resolved.
+          const stored = await AsyncStorage.getItem(LAST_REPORT_KEY);
+          if (stored !== payload) {
+            throw new Error("persisted report read-back did not match");
+          }
+          if (runIdRef.current === currentRun) setSaveStatus("saved");
+        } catch (error) {
+          console.warn("[benchmark] failed to persist report", error);
+          if (runIdRef.current === currentRun) setSaveStatus("error");
+        }
+      })();
     }, 100);
     return () => clearInterval(timer);
   }, [activeStage, beginStage, fail, status]);

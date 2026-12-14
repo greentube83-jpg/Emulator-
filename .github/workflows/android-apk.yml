@@ -147,6 +147,14 @@ jobs:
           summary = f"### Android emulator evidence\n\n- Outcome: `{outcome}`\n- Phase: `{phase}`\n- Detail: {reason}\n"
           if report.get("artifacts"):
               summary += "- Captured: " + ", ".join(key for key, value in report["artifacts"].items() if value) + "\n"
+          navigation = Path("test-results/navigation-restart-attempts.json")
+          if navigation.is_file() and phase == "persisted-report-restart-check":
+              data = json.loads(navigation.read_text(encoding="utf-8"))
+              summary += f"- Restart navigation: {data.get('reason', '')}\n- Attempts: {json.dumps(data.get('attempts', []), separators=(',', ':'))[:1200]}\n"
+          diagnosis = Path("test-results/restart-diagnosis.txt")
+          if diagnosis.is_file():
+              text = diagnosis.read_text(encoding="utf-8", errors="replace")
+              summary += "\n<details><summary>Restart diagnosis</summary>\n\n```\n" + text[:12000] + "\n```\n\n</details>\n"
           navigation = Path("test-results/navigation-attempts.json")
           if navigation.is_file():
               data = json.loads(navigation.read_text(encoding="utf-8"))
@@ -186,6 +194,10 @@ jobs:
                   target.write(summary)
           if outcome == "FAILED":
               message = f"Android emulator test failed during {phase}: {reason}"
+              diagnosis = Path("test-results/restart-diagnosis.txt")
+              if diagnosis.is_file() and phase == "persisted-report-restart-check":
+                  text = diagnosis.read_text(encoding="utf-8", errors="replace")
+                  message += " | diagnosis: " + text[:1200]
               message = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
               print(f"::error::{message}")
           print(summary)

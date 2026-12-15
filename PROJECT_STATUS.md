@@ -1,8 +1,21 @@
 # PROJECT_STATUS.md — Emulator- Android Engineering Platform
 
-**Branch:** `main`. The latest hosted evidence is [run 49335700073](https://github.com/greentube83-jpg/Emulator-/actions/runs/49335700073), source commit `e410bcaee011f8cecef8b3e3719844e0fc205f04` (merge of PR #5). That run completed successfully in 16m9s and verifies TypeScript, unit tests, Android UI harness tests, lint, Expo prebuild, debug APK build, emulator install/launch, Sample Test navigation, the full three-stage graphics benchmark, and the persisted-report restart check.
+## Current checkpoint — 2026-12-15
 
-## Evidence status
+- **Repository / branch / HEAD:** `greentube83-jpg/Emulator-`, `main`, `421053ce710f2483325ca212fb8e744c5d9da2bc`.
+- **Overall status:** PARTIAL. All current changes are uncommitted. No branch, commit, push, release, or workflow dispatch was made.
+- **Local verification — REAL + VERIFIED:** `pnpm test` passed (81 passed, 2 skipped); `pnpm check`, `pnpm lint`, `pnpm test:ui` (35 passed), and focused REST/MCP provenance tests (32 passed) completed successfully on the current tree.
+- **FrameCheck hosted harness — REAL + VERIFIED:** [run 49342903487](https://github.com/greentube83-jpg/Emulator-/actions/runs/49342903487) ran on this exact HEAD and verified API 35 emulator build, install, launch, benchmark, and saved-report reload after process restart. This is harness evidence, not Elenith or general external-app evidence.
+- **External pipeline hardening — PARTIAL:** Local tests cover source resolution, isolated untrusted Gradle execution, bounded APK/AAB transfer, fresh validation/smoke, and status parsing bound to the exact Actions run and report. The report is workflow-reported provenance, not an independent build attestation. No hosted external-project workflow was dispatched; hosted verification is UNVERIFIED.
+- **Agent platform — PARTIAL:** Scoped build dispatch/status and REST/MCP metadata paths exist. A live deployed API and external-agent job have not been demonstrated. Private GitHub checkout and agent source modification are MISSING; an end-to-end autonomous repair/rebuild/retest loop is MISSING.
+- **Elenith target — PARTIAL:** Local debug APK built at source `15d85d17d9afd452906499bca4e737cda61390f0`. Elenith Actions runner allocation is BLOCKED before steps begin; the account-level billing page has not yet been captured.
+- **Release / device:** Production release signing is BLOCKED pending approved Elenith signing credentials; physical Galaxy S24 verification is UNVERIFIED.
+
+The report below is retained as an earlier status snapshot; its run records are historical and do not supersede this checkpoint.
+
+**Historical snapshot:** Branch `main`; the then-latest hosted evidence was [run 49335700073](https://github.com/greentube83-jpg/Emulator-/actions/runs/49335700073), source commit `e410bcaee011f8cecef8b3e3719844e0fc205f04` (merge of PR #5). That run completed successfully in 16m9s and verifies TypeScript, unit tests, Android UI harness tests, lint, Expo prebuild, debug APK build, emulator install/launch, Sample Test navigation, the full three-stage graphics benchmark, and the persisted-report restart check.
+
+## Historical evidence status (earlier snapshot)
 
 Only the specification's allowed labels are used.
 
@@ -23,6 +36,7 @@ Only the specification's allowed labels are used.
 | Autonomous repair loop                              | MISSING         | No closed-loop agent diagnosis, source repair, rebuild, functional retest or verified correction of a genuine Android defect has been demonstrated.                                                                                                                                                                                                                                                             |
 | Release signing and publication                     | PARTIAL         | An approval-gated workflow now fail-closes when protected Android signing secrets are absent, builds signed APK/AAB artifacts, records checksums and can publish an approved GitHub Release. Protected secrets, environment reviewers and a successful hosted release run are not configured or verified. |
 | Physical Galaxy S24 verification                    | BLOCKED         | No handset is attached and no device bridge is configured. Hosted x86_64 emulator results cannot establish S24 compatibility, graphics/performance, thermal or battery behavior.                                                                                                                                                                                                                                |
+| External Android project workflow trust boundary    | UNVERIFIED      | The workflow now resolves and records the full source SHA before Gradle, runs project Gradle logic as an unprivileged user with no persisted checkout credentials/platform secrets/Gradle cache, and transfers only bounded APK/AAB candidates plus a manifest to a fresh validator/smoke job. Local regression tests are the available evidence. Hosted-run verification is **BLOCKED until runner allocation works**; this change was not dispatched. |
 
 ## Recent hosted evidence
 
@@ -38,6 +52,12 @@ Only the specification's allowed labels are used.
 - Non-failing Actions warnings: checkout@v4, setup-java@v4, setup-node@v4 and upload-artifact@v4 were forced to Node.js 24 from Node.js 20; setup-java@v4 is deprecated in favor of v5. These warnings have not yet been addressed.
 - [Run 19](https://github.com/greentube83-jpg/Emulator-/actions/runs/48939605727), source `fc1cc284ebf446239c85aa8f61e7583b7d83e0bd`, also completed successfully with startup-smoke-only evidence. Its APK and all six report hashes were independently verified. Run 19's app displayed a network-unavailable GitHub status card; run 20's public status fetch displayed the current run.
 - [Run 18](https://github.com/greentube83-jpg/Emulator-/actions/runs/48936388208), source `15a134c3c6c6320d74f153ce167f35d1b87ac093`, installed/launched an APK that displayed a React Native “Unable to load script” redbox; its old report incorrectly passed because it did not inspect the startup surface. Run 19's bundled-JS correction addresses that specific failure mode.
+
+## External Android workflow security work
+
+The current uncommitted worktree changes `.github/workflows/android-project.yml` and `scripts/android-apk-smoke.sh`, adds `scripts/external_android_pipeline.py`, extends `tests/test_workflow_security.py`, and updates the pipeline documentation. On resolved runs, the fixed `external-android-report-${run_id}` artifact records `workflowRunId`, `workflowRunAttempt`, `workflowCommit`, normalized `sourceRepository`, `sourceRef`, full `sourceCommit`, `gradleTasks`, and each validated candidate's filename, bytes, and SHA-256. If checkout or source resolution fails first, the same artifact is uploaded with null source values, requested inputs recorded separately, and `BLOCKED` status. The separate candidate transfer is bounded and is checked in a fresh job before the optional trusted smoke script. APK-provided package/activity strings are restricted before adb shell use, and an enabled smoke only passes if its report is successfully finalized.
+
+Hosted-run verification is **BLOCKED until runner allocation works**. No workflow was dispatched for this change; local regression tests, Python/shell syntax checks, YAML parsing, and diff checks are the checks completed here. The trusted resolver/build/validator behavior is therefore not yet verified on a hosted runner.
 
 ## References and handover
 

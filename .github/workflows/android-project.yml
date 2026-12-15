@@ -1,5 +1,5 @@
 name: External Android Project Pipeline
-run-name: agent-build-${{ inputs.request_id }}
+run-name: external-android-${{ inputs.request_id }}
 
 on:
   workflow_dispatch:
@@ -14,12 +14,12 @@ on:
         default: main
         type: string
       gradle_tasks:
-        description: "Space-separated Gradle tasks; supports modules (example: :app:testDebugUnitTest :app:assembleDebug)"
+        description: "Space-separated Gradle tasks (example: :app:testDebugUnitTest :app:assembleDebug)"
         required: true
         default: test lint assembleDebug
         type: string
       emulator_smoke:
-        description: Install and launch the first produced APK on a hosted emulator
+        description: Install and launch a validated APK on a fresh hosted emulator
         required: true
         default: true
         type: boolean
@@ -29,147 +29,272 @@ on:
         default: manual
         type: string
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: external-android-${{ github.run_id }}
   cancel-in-progress: false
 
 jobs:
+  resolve-source:
+    name: Resolve trusted source and immutable commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      source_repository: ${{ steps.resolve.outputs.source_repository }}
+      clone_url: ${{ steps.resolve.outputs.clone_url }}
+      source_ref: ${{ steps.resolve.outputs.source_ref }}
+      source_commit: ${{ steps.resolve.outputs.source_commit }}
+      gradle_tasks_json: ${{ steps.resolve.outputs.gradle_tasks_json }}
+      workflow_commit: ${{ steps.resolve.outputs.workflow_commit }}
+      workflow_run_id: ${{ steps.resolve.outputs.workflow_run_id }}
+      workflow_run_attempt: ${{ steps.resolve.outputs.workflow_run_attempt }}
+    steps:
+      - name: Check out trusted workflow helpers
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Resolve public source ref before any Gradle execution
+        id: resolve
+        env:
+          SOURCE_REPOSITORY_URL: ${{ inputs.repository }}
+          SOURCE_REF: ${{ inputs.ref }}
+          GRADLE_TASKS: ${{ inputs.gradle_tasks }}
+          WORKFLOW_COMMIT: ${{ github.sha }}
+          WORKFLOW_RUN_ID: ${{ github.run_id }}
+          WORKFLOW_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: python3 scripts/external_android_pipeline.py resolve
+
+      - name: Write blocked provenance report when source resolution fails
+        if: always() && steps.resolve.outcome != 'success'
+        env:
+          REPORT_PATH: ${{ runner.temp }}/external-android-report/report.json
+          WORKFLOW_RUN_ID: ${{ github.run_id }}
+          WORKFLOW_RUN_ATTEMPT: ${{ github.run_attempt }}
+          WORKFLOW_COMMIT: ${{ github.sha }}
+          SOURCE_REPOSITORY_INPUT: ${{ inputs.repository }}
+          SOURCE_REF_INPUT: ${{ inputs.ref }}
+          GRADLE_TASKS_INPUT: ${{ inputs.gradle_tasks }}
+        run: |
+          set -Eeuo pipefail
+          mkdir -p "$(dirname "$REPORT_PATH")"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          report = {
+              "schemaVersion": 1,
+              "workflowRunId": os.environ["WORKFLOW_RUN_ID"],
+              "workflowRunAttempt": int(os.environ["WORKFLOW_RUN_ATTEMPT"]),
+              "workflowCommit": os.environ["WORKFLOW_COMMIT"],
+              "sourceRepository": None,
+              "sourceRef": None,
+              "sourceCommit": None,
+              "gradleTasks": [],
+              "sourceResolutionStatus": "FAILED",
+              "sourceRepositoryInput": os.environ["SOURCE_REPOSITORY_INPUT"][:512],
+              "sourceRefInput": os.environ["SOURCE_REF_INPUT"][:200],
+              "gradleTasksInput": os.environ["GRADLE_TASKS_INPUT"][:4096],
+              "buildStatus": "SKIPPED",
+              "validationStatus": "BLOCKED",
+              "finalizationStatus": "NOT_RUN",
+              "status": "BLOCKED",
+              "validatedArtifacts": [],
+              "smoke": {"status": "BLOCKED", "testOutcome": "NOT_RUN", "phase": "source-resolution"},
+              "errors": ["Source resolution did not complete; Gradle was not run."],
+          }
+          Path(os.environ["REPORT_PATH"]).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+          PY
+
+      - name: Upload blocked provenance report when source resolution fails
+        if: always() && steps.resolve.outcome != 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: external-android-report-${{ github.run_id }}
+          path: ${{ runner.temp }}/external-android-report/report.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+
   external-build:
-    name: Inspect, build, test, and capture evidence
+    name: Build untrusted source without platform credentials
+    needs: resolve-source
+    if: ${{ needs.resolve-source.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    permissions:
+      contents: read
     steps:
-      - name: Check out platform harness
+      - name: Check out trusted build helper without persisted credentials
         uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 1
 
-      - name: Validate public GitHub source
-        id: source
-        env:
-          SOURCE_URL: ${{ inputs.repository }}
-          SOURCE_REF: ${{ inputs.ref }}
-        run: |
-          python3 - <<'PY'
-          import os, re, urllib.parse
-          u=urllib.parse.urlparse(os.environ['SOURCE_URL'])
-          if u.scheme != 'https' or u.netloc.lower() != 'github.com' or u.query or u.fragment:
-              raise SystemExit('Only public HTTPS GitHub repositories are supported by this isolated workflow.')
-          parts=[p for p in u.path.strip('/').split('/') if p]
-          if len(parts) != 2 or not all(re.fullmatch(r'[A-Za-z0-9_.-]+', p) for p in parts):
-              raise SystemExit('Expected https://github.com/OWNER/REPOSITORY')
-          ref=os.environ['SOURCE_REF']
-          if not ref or len(ref)>200 or ref.startswith('-') or any(c in ref for c in '\n\r\0'):
-              raise SystemExit('Invalid ref')
-          with open(os.environ['GITHUB_OUTPUT'],'a') as f:
-              f.write(f"clone_url=https://github.com/{parts[0]}/{parts[1]}.git\n")
-          PY
-
-      - name: Checkout requested source
-        env:
-          CLONE_URL: ${{ steps.source.outputs.clone_url }}
-          SOURCE_REF: ${{ inputs.ref }}
-        run: |
-          git clone --no-tags --depth 1 --branch "$SOURCE_REF" "$CLONE_URL" project
-          git -C project rev-parse HEAD | tee source-commit.txt
-          git -C project status --short --branch > source-status.txt
-
-      - name: Inspect project and record configuration
-        run: |
-          python3 - <<'PY'
-          import json, pathlib, subprocess
-          root=pathlib.Path('project')
-          settings=list(root.rglob('settings.gradle'))+list(root.rglob('settings.gradle.kts'))
-          wrappers=list(root.rglob('gradlew'))
-          if not wrappers:
-              raise SystemExit('No Gradle wrapper found; refusing to use an ambient Gradle installation.')
-          excluded={'.git','build','.gradle','node_modules'}
-          modules=[]
-          for f in settings:
-              try:
-                  text=f.read_text(errors='ignore')
-                  import re
-                  modules += re.findall(r'include\s*\(?\s*[\'\"](:[^\'\"]+)',text)
-              except OSError: pass
-          manifests=[]
-          for f in root.rglob('AndroidManifest.xml'):
-              if not excluded.intersection(f.parts): manifests.append(str(f.relative_to(root)))
-          report={'root':str(root),'gradleWrappers':[str(x.relative_to(root)) for x in wrappers],
-                  'settingsFiles':[str(x.relative_to(root)) for x in settings],
-                  'declaredModules':sorted(set(modules)), 'manifests':manifests,
-                  'gradleProperties':[str(x.relative_to(root)) for x in root.rglob('gradle.properties') if not excluded.intersection(x.parts)]}
-          pathlib.Path('project-inspection.json').write_text(json.dumps(report,indent=2)+'\n')
-          print(json.dumps(report,indent=2))
-          PY
-
-      - name: Set up JDK
+      - name: Set up Java without Gradle caching
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
-          cache: gradle
 
-      - name: Run configured Gradle tasks
+      - name: Establish unprivileged build boundary
         env:
-          GRADLE_TASKS: ${{ inputs.gradle_tasks }}
+          BUILD_ROOT: ${{ runner.temp }}/external-android-build
+          BUILD_HOME: ${{ runner.temp }}/external-android-home
         run: |
-          python3 - <<'PY'
-          import os, shlex, subprocess
-          tasks=shlex.split(os.environ['GRADLE_TASKS'])
-          if not tasks or len(tasks)>30 or any(not t.startswith(':') and not t[0].isalpha() for t in tasks):
-              raise SystemExit('Provide up to 30 task names (e.g. test lint assembleDebug or :app:testDebugUnitTest).')
-          wrapper=next((p for p in __import__('pathlib').Path('project').rglob('gradlew') if '.git' not in p.parts and 'build' not in p.parts),None)
-          if wrapper is None: raise SystemExit('Gradle wrapper disappeared from workspace')
-          wrapper.chmod(0o755)
-          with open('gradle-output.txt','w') as log:
-              result=subprocess.run([str(wrapper.resolve()),'--no-daemon','--stacktrace',*tasks],cwd=wrapper.parent,stdout=log,stderr=subprocess.STDOUT)
-          if result.returncode: raise SystemExit(result.returncode)
-          PY
+          set -Eeuo pipefail
+          sudo useradd --system --user-group --create-home --home-dir "$BUILD_HOME" --shell /usr/sbin/nologin extandroid
+          sudo install -d -o root -g root -m 0755 "$BUILD_ROOT"
+          sudo install -d -o extandroid -g extandroid -m 0755 "$BUILD_ROOT/project"
+          sudo install -d -o extandroid -g extandroid -m 0700 "$BUILD_HOME/gradle-home" "$BUILD_HOME/tmp"
+          # The source tree is elsewhere; this checked-out trusted helper/workflow workspace is read-only to the build UID.
+          sudo chmod -R a-w "$GITHUB_WORKSPACE"
+          sudo -u extandroid -- test ! -w "$GITHUB_WORKSPACE"
+          sudo -u extandroid -- test ! -w "$GITHUB_WORKSPACE/scripts/external_android_pipeline.py"
+          if git -C "$GITHUB_WORKSPACE" config --local --get-regexp 'extraheader' >/dev/null 2>&1; then
+            echo "Unexpected persisted checkout credential" >&2
+            exit 1
+          fi
 
-      - name: Collect APK/AAB artifacts and provenance
+      - name: Fetch exact resolved commit and run configured Gradle tasks
+        id: gradle
+        env:
+          BUILD_ROOT: ${{ runner.temp }}/external-android-build
+          BUILD_HOME: ${{ runner.temp }}/external-android-home
+          CLONE_URL: ${{ needs.resolve-source.outputs.clone_url }}
+          SOURCE_COMMIT: ${{ needs.resolve-source.outputs.source_commit }}
+          GRADLE_TASKS_JSON: ${{ needs.resolve-source.outputs.gradle_tasks_json }}
+        run: |
+          set -Eeuo pipefail
+          sudo -u extandroid -- env -i \
+            HOME="$BUILD_HOME" \
+            PATH="$JAVA_HOME/bin:/usr/bin:/bin" \
+            JAVA_HOME="$JAVA_HOME" \
+            GRADLE_USER_HOME="$BUILD_HOME/gradle-home" \
+            TMPDIR="$BUILD_HOME/tmp" \
+            GIT_CONFIG_NOSYSTEM=1 \
+            GIT_CONFIG_GLOBAL=/dev/null \
+            GIT_TERMINAL_PROMPT=0 \
+            python3 "$GITHUB_WORKSPACE/scripts/external_android_pipeline.py" build \
+              --repository-url "$CLONE_URL" \
+              --source-commit "$SOURCE_COMMIT" \
+              --tasks-json "$GRADLE_TASKS_JSON" \
+              --project-dir "$BUILD_ROOT/project"
+
+      - name: Stop all processes from the untrusted build UID
         if: always()
-        run: |
-          mkdir -p artifacts evidence
-          find project -type f \( -name '*.apk' -o -name '*.aab' \) -not -path '*/.gradle/*' -not -path '*/.git/*' -exec cp --parents {} artifacts/ \; || true
-          cp project-inspection.json source-commit.txt source-status.txt gradle-output.txt evidence/ 2>/dev/null || true
-          (cd artifacts && find . -type f -print0 | sort -z | xargs -0 -r sha256sum) > evidence/SHA256SUMS
-          python3 - <<'PY'
-          import json,os,pathlib,subprocess
-          m={'workflowRunId':os.environ.get('GITHUB_RUN_ID'),'repository':os.environ.get('GITHUB_REPOSITORY'),
-             'sourceCommit':pathlib.Path('source-commit.txt').read_text().strip() if pathlib.Path('source-commit.txt').exists() else None,
-             'gradleTasks':os.environ.get('GRADLE_TASKS',''),'artifacts':[]}
-          for p in pathlib.Path('artifacts').rglob('*'):
-              if p.is_file():
-                  h=subprocess.check_output(['sha256sum',str(p)],text=True).split()[0]
-                  m['artifacts'].append({'path':str(p.relative_to('artifacts')),'sha256':h,'bytes':p.stat().st_size})
-          pathlib.Path('evidence/build-report.json').write_text(json.dumps(m,indent=2)+'\n')
-          PY
         env:
-          GRADLE_TASKS: ${{ inputs.gradle_tasks }}
+          BUILD_PROJECT: ${{ runner.temp }}/external-android-build/project
+        run: |
+          set -Eeuo pipefail
+          sudo pkill -KILL -u extandroid 2>/dev/null || true
+          if [ -d "$BUILD_PROJECT" ] && [ ! -L "$BUILD_PROJECT" ]; then
+            sudo chmod a+rx "$BUILD_PROJECT"
+          fi
 
-      - name: Upload APK/AAB and build evidence
+      - name: Collect bounded APK/AAB candidates and trusted transfer report
+        id: collect
+        if: always()
+        env:
+          BUILD_PROJECT: ${{ runner.temp }}/external-android-build/project
+          TRANSFER_DIR: ${{ runner.temp }}/external-android-transfer
+          BUILD_STATUS: ${{ steps.gradle.outcome }}
+          WORKFLOW_RUN_ID: ${{ needs.resolve-source.outputs.workflow_run_id }}
+          WORKFLOW_RUN_ATTEMPT: ${{ needs.resolve-source.outputs.workflow_run_attempt }}
+          WORKFLOW_COMMIT: ${{ needs.resolve-source.outputs.workflow_commit }}
+          SOURCE_REPOSITORY: ${{ needs.resolve-source.outputs.source_repository }}
+          SOURCE_REF: ${{ needs.resolve-source.outputs.source_ref }}
+          SOURCE_COMMIT: ${{ needs.resolve-source.outputs.source_commit }}
+          GRADLE_TASKS_JSON: ${{ needs.resolve-source.outputs.gradle_tasks_json }}
+        run: |
+          set -Eeuo pipefail
+          python3 scripts/external_android_pipeline.py collect \
+            --project-dir "$BUILD_PROJECT" \
+            --transfer-dir "$TRANSFER_DIR" \
+            --build-status "$BUILD_STATUS" \
+            --workflow-run-id "$WORKFLOW_RUN_ID" \
+            --workflow-run-attempt "$WORKFLOW_RUN_ATTEMPT" \
+            --workflow-commit "$WORKFLOW_COMMIT" \
+            --source-repository "$SOURCE_REPOSITORY" \
+            --source-ref "$SOURCE_REF" \
+            --source-commit "$SOURCE_COMMIT" \
+            --gradle-tasks-json "$GRADLE_TASKS_JSON"
+
+      - name: Upload the single bounded candidate transfer artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: external-android-${{ github.run_id }}
-          path: |
-            artifacts/**
-            evidence/**
-            external-emulator-results/**
-          if-no-files-found: warn
-          retention-days: 30
+          name: external-android-candidates-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/external-android-transfer/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
 
-      - name: Enable KVM for generic Android Emulator smoke
-        if: ${{ inputs.emulator_smoke }}
+  validate-and-smoke:
+    name: Validate transfer and optionally smoke in a fresh job
+    needs: [resolve-source, external-build]
+    if: ${{ always() && needs.resolve-source.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Check out trusted validator and smoke script
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Download only this run-attempt's candidate transfer
+        id: download
+        if: always()
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: external-android-candidates-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/external-android-transfer
+
+      - name: Validate candidate report, paths, bounds, hashes, and provenance
+        id: validate
+        if: always()
+        continue-on-error: true
+        env:
+          TRANSFER_DIR: ${{ runner.temp }}/external-android-transfer
+          REPORT_PATH: ${{ runner.temp }}/external-android-report/report.json
+          WORKFLOW_RUN_ID: ${{ needs.resolve-source.outputs.workflow_run_id }}
+          WORKFLOW_RUN_ATTEMPT: ${{ needs.resolve-source.outputs.workflow_run_attempt }}
+          WORKFLOW_COMMIT: ${{ needs.resolve-source.outputs.workflow_commit }}
+          SOURCE_REPOSITORY: ${{ needs.resolve-source.outputs.source_repository }}
+          SOURCE_REF: ${{ needs.resolve-source.outputs.source_ref }}
+          SOURCE_COMMIT: ${{ needs.resolve-source.outputs.source_commit }}
+          GRADLE_TASKS_JSON: ${{ needs.resolve-source.outputs.gradle_tasks_json }}
+          EMULATOR_SMOKE: ${{ inputs.emulator_smoke }}
+        run: |
+          set -Eeuo pipefail
+          python3 scripts/external_android_pipeline.py validate \
+            --transfer-dir "$TRANSFER_DIR" \
+            --report-path "$REPORT_PATH"
+
+      - name: Enable KVM for the trusted APK smoke
+        if: ${{ always() && inputs.emulator_smoke && needs.external-build.result == 'success' && steps.validate.outputs.validation_ok == 'true' && steps.validate.outputs.smoke_apk_filename != '' }}
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Install and launch produced APK on Android Emulator
-        if: ${{ inputs.emulator_smoke }}
+      - name: Install and launch the validated APK with the trusted smoke script
+        id: android-smoke
+        if: ${{ always() && inputs.emulator_smoke && needs.external-build.result == 'success' && steps.validate.outputs.validation_ok == 'true' && steps.validate.outputs.smoke_apk_filename != '' }}
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          APK_PATH: ${{ runner.temp }}/external-android-transfer/candidates/${{ steps.validate.outputs.smoke_apk_filename }}
+          RESULTS_DIR: ${{ runner.temp }}/external-android-smoke-results
         with:
           api-level: 35
           target: google_apis
@@ -182,11 +307,120 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save -camera-back none
           script: bash scripts/android-apk-smoke.sh
 
-      - name: Upload generic emulator evidence
-        if: always() && inputs.emulator_smoke
+      - name: Finalize the fixed provenance report
+        id: finalize
+        if: always()
+        continue-on-error: true
+        env:
+          REPORT_PATH: ${{ runner.temp }}/external-android-report/report.json
+          SMOKE_REPORT_PATH: ${{ runner.temp }}/external-android-smoke-results/report.json
+        run: |
+          set -Eeuo pipefail
+          if [ -f "$REPORT_PATH" ]; then
+            python3 scripts/external_android_pipeline.py finalize \
+              --report-path "$REPORT_PATH" \
+              --smoke-report-path "$SMOKE_REPORT_PATH"
+          fi
+
+      - name: Ensure a report exists if validation could not start
+        if: always()
+        env:
+          REPORT_PATH: ${{ runner.temp }}/external-android-report/report.json
+          WORKFLOW_RUN_ID: ${{ needs.resolve-source.outputs.workflow_run_id }}
+          WORKFLOW_RUN_ATTEMPT: ${{ needs.resolve-source.outputs.workflow_run_attempt }}
+          WORKFLOW_COMMIT: ${{ needs.resolve-source.outputs.workflow_commit }}
+          SOURCE_REPOSITORY: ${{ needs.resolve-source.outputs.source_repository }}
+          SOURCE_REF: ${{ needs.resolve-source.outputs.source_ref }}
+          SOURCE_COMMIT: ${{ needs.resolve-source.outputs.source_commit }}
+          GRADLE_TASKS_JSON: ${{ needs.resolve-source.outputs.gradle_tasks_json }}
+          BUILD_RESULT: ${{ needs.external-build.result }}
+          FINALIZE_OUTCOME: ${{ steps.finalize.outcome }}
+        run: |
+          set -Eeuo pipefail
+          if [ ! -f "$REPORT_PATH" ] || [ "$FINALIZE_OUTCOME" != "success" ]; then
+            mkdir -p "$(dirname "$REPORT_PATH")"
+            python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          report_path = Path(os.environ["REPORT_PATH"])
+          report = None
+          if report_path.is_file() and not report_path.is_symlink() and report_path.stat().st_size <= 64 * 1024:
+              try:
+                  candidate = json.loads(report_path.read_text(encoding="utf-8"))
+                  if isinstance(candidate, dict):
+                      report = candidate
+              except (OSError, json.JSONDecodeError):
+                  pass
+          if report is None:
+              report = {
+                  "schemaVersion": 1,
+                  "workflowRunId": os.environ["WORKFLOW_RUN_ID"],
+                  "workflowRunAttempt": int(os.environ["WORKFLOW_RUN_ATTEMPT"]),
+                  "workflowCommit": os.environ["WORKFLOW_COMMIT"],
+                  "sourceRepository": os.environ["SOURCE_REPOSITORY"],
+                  "sourceRef": os.environ["SOURCE_REF"],
+                  "sourceCommit": os.environ["SOURCE_COMMIT"],
+                  "gradleTasks": json.loads(os.environ["GRADLE_TASKS_JSON"]),
+                  "buildStatus": os.environ["BUILD_RESULT"],
+                  "status": "BLOCKED",
+                  "validationStatus": "BLOCKED",
+                  "validatedArtifacts": [],
+                  "smoke": {"status": "BLOCKED", "testOutcome": "NOT_RUN"},
+                  "errors": ["The trusted validator could not start; no candidate data was accepted."],
+              }
+              report["finalizationStatus"] = "NOT_RUN"
+          if os.environ["FINALIZE_OUTCOME"] != "success":
+              report["status"] = "BLOCKED"
+              report["finalizationStatus"] = "FAILED"
+              smoke = report.get("smoke")
+              if not isinstance(smoke, dict) or smoke.get("status") != "NOT_REQUESTED":
+                  report["smoke"] = {
+                      "status": "BLOCKED",
+                      "testOutcome": "FINALIZATION_FAILED",
+                      "phase": "report-finalization",
+                      "failureReason": "The trusted report finalizer did not complete successfully.",
+                  }
+              errors = report.setdefault("errors", [])
+              if not isinstance(errors, list):
+                  errors = report["errors"] = []
+              errors.append("The trusted report finalizer did not complete successfully.")
+          if report_path.is_symlink():
+              report_path.unlink()
+          report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+          PY
+          fi
+
+      - name: Upload fixed external Android provenance report
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: external-android-emulator-${{ github.run_id }}
-          path: external-emulator-results/**
-          if-no-files-found: warn
+          name: external-android-report-${{ github.run_id }}
+          path: ${{ runner.temp }}/external-android-report/report.json
+          if-no-files-found: error
+          overwrite: true
           retention-days: 30
+
+      - name: Enforce build, validation, and requested smoke outcomes
+        if: always()
+        env:
+          VALIDATION_OK: ${{ steps.validate.outputs.validation_ok }}
+          BUILD_RESULT: ${{ needs.external-build.result }}
+          SMOKE_REQUESTED: ${{ inputs.emulator_smoke }}
+          SMOKE_APK: ${{ steps.validate.outputs.smoke_apk_filename }}
+          SMOKE_RESULT: ${{ steps.android-smoke.outcome }}
+          FINALIZE_RESULT: ${{ steps.finalize.outcome }}
+          FINAL_REPORT_STATUS: ${{ steps.finalize.outputs.final_report_status }}
+        run: |
+          set -Eeuo pipefail
+          if [[ "$BUILD_RESULT" != "success" || "$VALIDATION_OK" != "true" ]]; then
+            echo "Build or candidate validation did not pass" >&2
+            exit 1
+          fi
+          if [[ "$FINALIZE_RESULT" != "success" || -z "$FINAL_REPORT_STATUS" ]]; then
+            echo "Trusted provenance report finalization did not pass" >&2
+            exit 1
+          fi
+          if [[ "$SMOKE_REQUESTED" == "true" && ( -z "$SMOKE_APK" || "$SMOKE_RESULT" != "success" || "$FINAL_REPORT_STATUS" != "PASSED" ) ]]; then
+            echo "Requested emulator smoke did not pass" >&2
+            exit 1
+          fi

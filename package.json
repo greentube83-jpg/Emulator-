@@ -18,6 +18,7 @@
     "test:ui": "python3 -m unittest discover -s tests -p 'test_*.py'",
     "db:push": "drizzle-kit generate && drizzle-kit migrate",
     "android": "expo start --android",
+    "android:apk": "bash scripts/build-android-debug-apk.sh",
     "ios": "expo start --ios",
     "qr": "node scripts/generate_qr.mjs"
   },

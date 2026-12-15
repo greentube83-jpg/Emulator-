@@ -23,6 +23,10 @@ import {
 } from "@modelcontextprotocol/client";
 import { platformAgentRateLimiter } from "../server/_core/platformAgentAuth";
 import { registerPlatformMcp } from "../server/_core/platformMcp";
+import {
+  makeReportArchive,
+  provenanceReport,
+} from "./platform-provenance-fixtures";
 
 const token = randomBytes(32).toString("hex");
 const tokenHash = createHash("sha256").update(token).digest("hex");
@@ -166,6 +170,58 @@ describe("authenticated platform MCP endpoint", () => {
     }
   });
 
+  it("labels the latest platform workflow SHA as workflowCommit", async () => {
+    const originalFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).includes("/actions/workflows/android-apk.yml/runs"))
+          return new Response(
+            JSON.stringify({
+              workflow_runs: [
+                {
+                  id: 98765,
+                  html_url:
+                    "https://github.com/greentube83-jpg/Emulator-/actions/runs/98765",
+                  status: "completed",
+                  conclusion: "success",
+                  head_sha: "c".repeat(40),
+                  created_at: "2026-12-12T05:00:00Z",
+                  event: "push",
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        return originalFetch(input, init);
+      },
+    );
+    const transport = new StreamableHTTPClientTransport(new URL(baseUrl), {
+      requestInit: { headers: { Authorization: `Bearer ${token}` } },
+    });
+    const client = new Client({
+      name: "platform-mcp-latest-build-test",
+      version: "1.0.0",
+    });
+    try {
+      await client.connect(transport);
+      const result = await client.callTool({
+        name: "platform_latest_build",
+        arguments: {},
+      });
+      const text = result.content.find((item) => item.type === "text");
+      if (!text || text.type !== "text")
+        throw new Error("MCP latest-build tool returned no text result");
+      const payload = JSON.parse(text.text);
+      expect(result.isError).not.toBe(true);
+      expect(payload.run.workflowCommit).toBe("c".repeat(40));
+      expect(payload.run.sourceCommit).toBeUndefined();
+    } finally {
+      await client.close();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("dispatches only through the allowlisted GitHub workflow and reports acceptance honestly", async () => {
     const priorToken = process.env.PLATFORM_GITHUB_ACTIONS_TOKEN;
     const priorAllowlist = process.env.PLATFORM_ALLOWED_REPOSITORIES;
@@ -254,9 +310,16 @@ describe("authenticated platform MCP endpoint", () => {
     process.env.PLATFORM_GITHUB_ACTIONS_TOKEN = "test-server-token";
     const originalFetch = globalThis.fetch;
     const requestId = "b2ecf347-11b4-4a79-895b-3ac1968e2222";
+    let reportArchive = makeReportArchive({
+      ...provenanceReport,
+      workflowRunId: "7654321",
+      sourceRepository: "example/mobile",
+    });
     agentBuildStoreMocks.getAgentBuildTaskForAgent.mockResolvedValue({
       requestId,
       agentId: "mcp-full-read-test",
+      repository: "example/mobile",
+      ref: "main",
       state: "accepted",
       createdAt: new Date("2026-12-12T05:00:00Z"),
     });
@@ -280,10 +343,11 @@ describe("authenticated platform MCP endpoint", () => {
                       "https://github.com/greentube83-jpg/Emulator-/actions/runs/7654321",
                     status: "completed",
                     conclusion: "success",
-                    head_sha: "abcdef0123456789",
+                    head_sha: "a".repeat(40),
                     created_at: "2026-12-12T05:00:00Z",
                     event: "workflow_dispatch",
-                    display_title: `agent-build-${requestId}`,
+                    display_title: `external-android-${requestId}`,
+                    run_attempt: 2,
                   },
                 ],
               }),
@@ -294,6 +358,15 @@ describe("authenticated platform MCP endpoint", () => {
             return new Response(
               JSON.stringify({
                 artifacts: [
+                  {
+                    id: 98,
+                    name: "external-android-report-7654321",
+                    size_in_bytes: reportArchive.length,
+                    expired: false,
+                    created_at: "2026-12-12T05:01:00Z",
+                    archive_download_url:
+                      "https://api.github.com/repos/greentube83-jpg/Emulator-/actions/artifacts/98/zip",
+                  },
                   {
                     id: 99,
                     name: "debug-apk",
@@ -307,8 +380,20 @@ describe("authenticated platform MCP endpoint", () => {
               }),
               { status: 200, headers: { "Content-Type": "application/json" } },
             );
+          if (url.endsWith("/actions/artifacts/98/zip"))
+            return new Response(null, {
+              status: 302,
+              headers: {
+                Location:
+                  "https://provenance-artifacts.blob.core.windows.net/reports/archive.zip?sig=test",
+              },
+            });
           throw new Error(`Unexpected GitHub API request: ${url}`);
         }
+        if (
+          url.startsWith("https://provenance-artifacts.blob.core.windows.net/")
+        )
+          return new Response(new Uint8Array(reportArchive), { status: 200 });
         return originalFetch(input, init);
       },
     );
@@ -337,7 +422,11 @@ describe("authenticated platform MCP endpoint", () => {
         runId: 7654321,
         status: "completed",
         conclusion: "success",
-        sourceCommit: "abcdef0123456789",
+        workflowCommit: "a".repeat(40),
+        sourceRepository: "example/mobile",
+        sourceRef: "main",
+        sourceCommit: "b".repeat(40),
+        sourceCommitStatus: "matched",
       });
       expect(
         agentBuildStoreMocks.getAgentBuildTaskForAgent,
@@ -350,7 +439,7 @@ describe("authenticated platform MCP endpoint", () => {
           githubRunId: "7654321",
           githubStatus: "completed",
           conclusion: "success",
-          sourceCommit: "abcdef0123456789",
+          sourceCommit: "b".repeat(40),
         }),
       );
 
@@ -367,6 +456,14 @@ describe("authenticated platform MCP endpoint", () => {
       expect(artifacts.isError).not.toBe(true);
       expect(artifactPayload.artifacts).toEqual([
         {
+          id: 98,
+          name: "external-android-report-7654321",
+          sizeBytes: reportArchive.length,
+          expired: false,
+          createdAt: "2026-12-12T05:01:00Z",
+          downloadPath: `/api/platform/v1/builds/${requestId}/artifacts/98/download`,
+        },
+        {
           id: 99,
           name: "debug-apk",
           sizeBytes: 4096,
@@ -377,6 +474,37 @@ describe("authenticated platform MCP endpoint", () => {
       ]);
       expect(artifactPayload.download).toContain(
         "Follow a returned downloadPath",
+      );
+
+      reportArchive = makeReportArchive({
+        ...provenanceReport,
+        workflowRunId: "7654321",
+        sourceRepository: "example/mobile",
+        sourceRef: "release/other",
+      });
+      const mismatched = await client.callTool({
+        name: "platform_build_status",
+        arguments: { requestId },
+      });
+      const mismatchedText = mismatched.content.find(
+        (item) => item.type === "text",
+      );
+      if (!mismatchedText || mismatchedText.type !== "text")
+        throw new Error("MCP status tool returned no mismatch result");
+      expect(mismatched.isError).not.toBe(true);
+      expect(JSON.parse(mismatchedText.text)).toMatchObject({
+        workflowCommit: "a".repeat(40),
+        sourceRepository: "example/mobile",
+        sourceRef: "main",
+        sourceCommit: null,
+        sourceCommitStatus: "mismatched",
+      });
+      expect(
+        agentBuildStoreMocks.updateAgentBuildTask,
+      ).toHaveBeenLastCalledWith(
+        requestId,
+        "mcp-full-read-test",
+        expect.objectContaining({ sourceCommit: null }),
       );
 
       upstreamFailure = 503;
@@ -394,7 +522,7 @@ describe("authenticated platform MCP endpoint", () => {
         error: "github_status_unavailable",
         upstreamStatus: 503,
       });
-      expect(calls).toHaveLength(4);
+      expect(calls).toHaveLength(9);
     } finally {
       await client.close();
       vi.unstubAllGlobals();

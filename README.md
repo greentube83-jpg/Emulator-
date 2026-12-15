@@ -1,7 +1,5 @@
 # Emulator- — Android Engineering Platform (partial MVP)
 
-Emulator- is an in-progress Android build and test platform. It is **not** the fully autonomous production platform required by the master specification. Hosted run 20 proves a debug APK can be built, installed, launched and rendered on an Android Emulator. It remains a startup smoke only; the full external-agent-to-repair-to-approved-release workflow has not been demonstrated.
-
 ## Repository contents
 
 | Component | Path | Description |
@@ -11,7 +9,30 @@ Emulator- is an in-progress Android build and test platform. It is **not** the f
 | **FrameCheck** | repository root (Expo) | On-device Android graphics/visual-performance tester. |
 | **Evidence & status** | `PROJECT_STATUS.md`, `docs-external-android-pipeline.md` | Hosted-run evidence ledger and external build pipeline guide. |
 
-## Current evidence-based status
+## Current checkpoint — 2026-12-15
+
+Snapshot recorded on `main` at `421053ce`; subsequently integrated into this branch together with the native `android-app/` work.
+
+Repository: `greentube83-jpg/Emulator-` · branch `main` · HEAD `421053ce710f2483325ca212fb8e744c5d9da2bc`.
+
+Overall status: **PARTIAL**. The current work is uncommitted; no branch, commit, push, release, or workflow dispatch was made.
+
+| Capability | Status | Evidence and limit |
+|---|---|---|
+| Local platform checks | REAL + VERIFIED | On this tree, `pnpm test` passed (81 passed, 2 skipped), `pnpm check`, `pnpm lint`, and `pnpm test:ui` (35 passed); focused REST/MCP provenance tests passed (32). |
+| FrameCheck Android harness | REAL + VERIFIED | [Hosted run 49342903487](https://github.com/greentube83-jpg/Emulator-/actions/runs/49342903487) on this exact HEAD built and installed the harness on API 35, launched it, ran the benchmark, and reloaded the saved report after process restart. This tests FrameCheck, not Elenith or an arbitrary external app. |
+| External Android workflow hardening | PARTIAL | Local tests cover source resolution, isolated untrusted Gradle execution, bounded candidate transfer, fresh validation/smoke, and exact-run provenance. No hosted run was dispatched; hosted behavior is UNVERIFIED. The report is workflow-reported provenance, not an independent build attestation. |
+| Agent API | PARTIAL | Scoped build dispatch/status, REST/MCP reads, and exact-run report parsing exist. Live deployment and external-agent dispatch are UNVERIFIED. |
+| Private checkout and agent source edits | MISSING | Private GitHub installation access and a source-write/apply interface are not implemented. |
+| Autonomous repair lifecycle | MISSING | No end-to-end diagnose → validated edit → rebuild → retest loop has been demonstrated. |
+| Elenith target | PARTIAL | Local debug APK built from `greentube83-jpg/Elenith-is-alive` main at `15d85d17d9afd452906499bca4e737cda61390f0`; build/test details are in its `PROJECT_STATUS.md`. Hosted runner allocation is BLOCKED before job execution. |
+| Production release and physical S24 | BLOCKED / UNVERIFIED | No production-signed release was made; no physical Galaxy S24 runtime test was performed. |
+
+The sections below preserve earlier handover notes. Treat this checkpoint and `PROJECT_STATUS.md` as the current status.
+
+Earlier snapshot: hosted run 20 established a startup smoke on an Android Emulator. It predates the expanded FrameCheck run and current external-workflow changes described above.
+
+## Historical evidence-based status (earlier snapshot)
 
 | Capability                                           | Status          | Evidence / limitation                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | ---------------------------------------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -26,6 +47,7 @@ Emulator- is an in-progress Android build and test platform. It is **not** the f
 | Functional Android QA and autonomous repair          | PARTIAL         | The emulator script now contains Sample Test navigation, a three-stage graphics benchmark and a force-stop/relaunch persisted-report check, with retained UI/screenshot evidence. This expanded flow has **not yet been run in a hosted workflow**; run 20 predates it. Autonomous defect diagnosis, repair and retest are not implemented.                                                                                           |
 | Signed release and publication                       | PARTIAL         | An approval-gated workflow now fail-closes when protected Android signing secrets are absent, builds signed APK/AAB artifacts, records checksums, and can publish an approved GitHub Release. Protected secrets, environment reviewers, and a successful hosted release run are not configured or verified.                                                                                                         |
 | Physical Galaxy S24 verification                     | BLOCKED         | No handset or device bridge is connected. Emulator output does not establish S24 compatibility, rendering/performance, thermals or battery behavior.                                                                                                                                                                                                                                                                                  |
+| External Android project workflow trust boundary     | UNVERIFIED      | Workflow now resolves a full source SHA before Gradle, runs external build logic as an unprivileged user with no persisted checkout credentials, secrets, or Gradle cache, and validates bounded APK/AAB transfers in a fresh job. Local security regression tests are the available evidence. Hosted-run verification is **BLOCKED until runner allocation works**; this change has not been dispatched. |
 
 Run 20's evidence artifact is `android-emulator-evidence-48941825459` (artifact ID `16603865637`); its APK artifact is `android-debug-apk-48941825459` (artifact ID `16603955369`). GitHub Actions emitted non-failing maintenance warnings: checkout@v4, setup-java@v4, setup-node@v4 and upload-artifact@v4 were forced from Node.js 20 to Node.js 24; setup-java@v4 is deprecated in favor of v5.
 
@@ -35,7 +57,7 @@ See [detailed status and run evidence](PROJECT_STATUS.md), [REST/MCP configurati
 
 Install with `pnpm install --frozen-lockfile`; run `pnpm check`, `pnpm test`, and `pnpm lint`. GitHub Actions prebuilds the Expo Android project, configures the generated debug variant to embed JavaScript, builds the APK and uses an API 35 x86_64 emulator. The in-tree emulator script now taps through the FrameCheck sample benchmark and verifies the saved report after restart; run 20 used the previous startup-only script, so this functional flow still needs hosted evidence. The evidence report starts in a non-success state and an emulator startup timeout is not an application pass.
 
-The external build workflow is manually dispatched through **Actions → External Android Project Pipeline**. It runs configured Gradle tasks and records build/APK/AAB metadata for public GitHub projects. When `emulator_smoke` is enabled, it discovers the first produced APK's package and launcher activity, installs and launches it on an API 35 x86_64 emulator, captures UI hierarchy/screenshot/logcat/activity evidence, scans for crash/ANR patterns, and retains SHA-256 metadata. This is generic install/launch smoke only; it does not claim app-specific functional QA, repair/retest, split-APK support, or physical-device verification.
+The external build workflow is manually dispatched through **Actions → External Android Project Pipeline**. A trusted resolver validates the public GitHub URL/ref and captures its full commit SHA before any Gradle code runs. The separate build job checks out the trusted helper without persisted credentials, uses only read-only repository token permissions, no platform secrets, no Gradle cache, and runs the external project as an unprivileged user with a clean environment. The checked-out workflow workspace is read-only to that user. Only up to eight regular APK/AAB candidates (256 MiB each, 512 MiB total) and a small provenance manifest are transferred. A fresh validator job checks paths, symlinks, file counts/sizes, hashes, run/attempt, workflow SHA, normalized source repository/ref, and source SHA before any optional smoke; it runs only the platform's trusted APK smoke script, never scripts from the external project. The fixed report artifact is `external-android-report-${run_id}` and records the workflow/run identity, resolved source identity, requested Gradle tasks, and each validated filename, byte count, and SHA-256. If source resolution fails, the resolver uploads the same artifact with null source identity fields, the requested values separately, and `BLOCKED` status. Hosted-run verification for these controls is **BLOCKED until runner allocation works**. If `emulator_smoke` is enabled, the smoke is generic install/launch only and does not claim app-specific QA, split-APK support, or physical-device verification; APK package/activity strings are restricted to safe identifier formats before `adb shell`, and both the smoke step and final report must pass for the overall result to pass.
 
 The **Approved Android Release** workflow requires the `release-approval` environment and protected `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` secrets. It refuses to build without them, generates both APK and AAB outputs, records checksums, and only publishes when the manual `publish_release` input is enabled after environment approval. The workflow is implemented but has not been run with real signing credentials in this session.
 

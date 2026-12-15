@@ -128,6 +128,14 @@ fi
 package_name="$(printf '%s\n' "$badging" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -n 1)"
 activity_name="$(printf '%s\n' "$badging" | sed -n "s/^launchable-activity: name='\([^']*\)'.*/\1/p" | head -n 1)"
 [[ -n "$package_name" && -n "$activity_name" ]] || { reason="Could not discover an installable package and launcher activity from APK metadata"; false; }
+if [[ ! "$package_name" =~ ^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$ ]]; then
+  reason="APK package metadata contains characters outside the safe Android identifier format"
+  false
+fi
+if [[ ! "$activity_name" =~ ^\.?[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$ ]]; then
+  reason="APK launcher metadata contains characters outside the safe Android component format"
+  false
+fi
 
 phase="install"
 adb install -r "$APK_PATH" 2>&1 | tee "$RESULTS_DIR/install.txt"

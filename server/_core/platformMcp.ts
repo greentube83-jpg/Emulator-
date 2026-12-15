@@ -50,7 +50,7 @@ async function latestBuild() {
         url: run.html_url,
         status: run.status,
         conclusion: run.conclusion,
-        sourceCommit: run.head_sha,
+        workflowCommit: run.head_sha,
         createdAt: run.created_at,
         trigger: run.event,
         evidenceBoundary:
@@ -159,7 +159,7 @@ export function registerPlatformMcp(app: Express) {
         "platform_latest_build",
         {
           description:
-            "Read the latest main-branch Android CI run, source commit, and conclusion. A run is not a pass unless its conclusion is success; emulator success is not physical-device verification.",
+            "Read the latest main-branch Android CI run, workflowCommit, and conclusion for this platform repository. A run is not a pass unless its conclusion is success; emulator success is not physical-device verification.",
           inputSchema: z.object({}),
         },
         async () => {

@@ -25,6 +25,12 @@ import {
   registerPlatformApi,
 } from "../server/_core/platformApi";
 import { platformAgentRateLimiter } from "../server/_core/platformAgentAuth";
+import {
+  makeMalformedReportArchive,
+  makeReportArchive,
+  provenanceReport,
+  provenanceRun,
+} from "./platform-provenance-fixtures";
 
 let server: Server;
 let baseUrl: string;
@@ -53,6 +59,123 @@ afterAll(async () => {
       server.close((error) => (error ? reject(error) : resolve())),
     );
 });
+
+type ProvenanceFetchOptions = {
+  run?: Omit<Partial<typeof provenanceRun>, "status" | "conclusion"> & {
+    status?: string;
+    conclusion?: string | null;
+  };
+  report?: Record<string, unknown>;
+  artifactItems?: Array<Record<string, unknown>>;
+  artifactListStatus?: number;
+  archive?: Buffer;
+  redirectLocation?: string;
+};
+
+function mockProvenanceFetch(options: ProvenanceFetchOptions = {}) {
+  const originalFetch = globalThis.fetch;
+  const archive = options.archive ?? makeReportArchive(options.report);
+  const run = { ...provenanceRun, ...options.run };
+  const expectedReportArtifact = {
+    id: 123,
+    name: `external-android-report-${run.id}`,
+    size_in_bytes: archive.length,
+    expired: false,
+    created_at: "2026-12-12T05:09:00Z",
+  };
+  const artifactItems = options.artifactItems ?? [expectedReportArtifact];
+  const calls: string[] = [];
+  const externalAuthorization: Array<string | null> = [];
+  vi.stubGlobal(
+    "fetch",
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      calls.push(url.toString());
+      if (url.hostname === "api.github.com") {
+        if (
+          url.pathname.includes("/actions/workflows/android-project.yml/runs")
+        )
+          return new Response(JSON.stringify({ workflow_runs: [run] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        if (url.pathname.endsWith(`/actions/runs/${run.id}/artifacts`))
+          return new Response(JSON.stringify({ artifacts: artifactItems }), {
+            status: options.artifactListStatus ?? 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        if (url.pathname.endsWith("/actions/artifacts/123/zip"))
+          return new Response(null, {
+            status: 302,
+            headers: {
+              Location:
+                options.redirectLocation ??
+                "https://provenance-artifacts.blob.core.windows.net/reports/archive.zip?sig=test",
+            },
+          });
+        throw new Error(`Unexpected GitHub API request: ${url}`);
+      }
+      if (url.hostname === "provenance-artifacts.blob.core.windows.net") {
+        externalAuthorization.push(
+          new Headers(init?.headers).get("authorization"),
+        );
+        return new Response(new Uint8Array(archive), { status: 200 });
+      }
+      return originalFetch(input, init);
+    },
+  );
+  return { calls, externalAuthorization };
+}
+
+async function requestRestProvenanceStatus(
+  options: ProvenanceFetchOptions = {},
+  taskOverrides: Record<string, unknown> = {},
+) {
+  const agentToken = randomBytes(32).toString("hex");
+  const agentTokenHash = createHash("sha256").update(agentToken).digest("hex");
+  const priorRegistry = process.env.PLATFORM_AGENT_TOKENS_JSON;
+  const priorGitHubToken = process.env.PLATFORM_GITHUB_ACTIONS_TOKEN;
+  const agentId = "status-provenance-test";
+  const requestId = provenanceRun.display_title.replace(
+    /^(?:agent-build|external-android)-/,
+    "",
+  );
+  process.env.PLATFORM_AGENT_TOKENS_JSON = JSON.stringify({
+    [agentTokenHash]: { agentId, scopes: ["build:read"] },
+  });
+  process.env.PLATFORM_GITHUB_ACTIONS_TOKEN = "server-only-github-token";
+  agentBuildStoreMocks.getAgentBuildTaskForAgent.mockResolvedValueOnce({
+    requestId,
+    agentId,
+    repository: "example/mobile",
+    ref: "main",
+    state: "accepted",
+    createdAt: new Date("2026-12-12T05:07:00Z"),
+    ...taskOverrides,
+  });
+  const artifactFetch = mockProvenanceFetch(options);
+  try {
+    const response = await fetch(
+      `${baseUrl}/api/platform/v1/builds/${requestId}`,
+      { headers: { Authorization: `Bearer ${agentToken}` } },
+    );
+    return {
+      status: response.status,
+      body: (await response.json()) as Record<string, unknown>,
+      ...artifactFetch,
+      requestId,
+      agentId,
+    };
+  } finally {
+    vi.unstubAllGlobals();
+    if (priorRegistry === undefined)
+      delete process.env.PLATFORM_AGENT_TOKENS_JSON;
+    else process.env.PLATFORM_AGENT_TOKENS_JSON = priorRegistry;
+    if (priorGitHubToken === undefined)
+      delete process.env.PLATFORM_GITHUB_ACTIONS_TOKEN;
+    else process.env.PLATFORM_GITHUB_ACTIONS_TOKEN = priorGitHubToken;
+  }
+}
 
 describe("platform capability discovery", () => {
   it("serves the public REST capability endpoint without agent credentials", async () => {
@@ -144,6 +267,146 @@ describe("agent build request validation", () => {
         gradleTasks: "test",
       }),
     ).toBeNull();
+  });
+});
+
+describe("agent build status provenance", () => {
+  it("exposes the external SHA only when the exact-run report fully matches", async () => {
+    const result = await requestRestProvenanceStatus();
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({
+      requestId: result.requestId,
+      state: "completed",
+      workflowCommit: provenanceRun.head_sha,
+      sourceRepository: "example/mobile",
+      sourceRef: "main",
+      sourceCommit: "b".repeat(40),
+      sourceCommitStatus: "matched",
+    });
+    expect(result.body.sourceCommit).not.toBe(result.body.workflowCommit);
+    expect(agentBuildStoreMocks.updateAgentBuildTask).toHaveBeenCalledWith(
+      result.requestId,
+      result.agentId,
+      expect.objectContaining({ sourceCommit: "b".repeat(40) }),
+    );
+    expect(
+      result.calls.some((url) => url.includes("/actions/artifacts/123/zip")),
+    ).toBe(true);
+    expect(result.externalAuthorization).toEqual([null]);
+  });
+
+  it("accepts a full 64-character source SHA when every report binding matches", async () => {
+    const sourceCommit = "e".repeat(64);
+    const result = await requestRestProvenanceStatus({
+      report: { ...provenanceReport, sourceCommit },
+    });
+    expect(result.body.sourceCommit).toBe(sourceCommit);
+    expect(result.body.sourceCommitStatus).toBe("matched");
+  });
+
+  it.each([
+    ["run ID", { workflowRunId: "123" }, "mismatched"],
+    ["run attempt", { workflowRunAttempt: 1 }, "mismatched"],
+    ["workflow commit", { workflowCommit: "c".repeat(40) }, "mismatched"],
+    ["source repository", { sourceRepository: "other/mobile" }, "mismatched"],
+    ["source ref", { sourceRef: "release/1" }, "mismatched"],
+    ["short source SHA", { sourceCommit: "d".repeat(39) }, "malformed"],
+    ["missing source SHA", { sourceCommit: null }, "malformed"],
+  ] as const)(
+    "withholds sourceCommit when the report %s does not validate",
+    async (_name, report, expectedStatus) => {
+      const result = await requestRestProvenanceStatus({
+        report: { ...provenanceReport, ...report },
+      });
+      expect(result.status).toBe(200);
+      expect(result.body.sourceCommit).toBeNull();
+      expect(result.body.sourceCommitStatus).toBe(expectedStatus);
+      expect(agentBuildStoreMocks.updateAgentBuildTask).toHaveBeenCalledWith(
+        result.requestId,
+        result.agentId,
+        expect.objectContaining({ sourceCommit: null }),
+      );
+    },
+  );
+
+  it("labels an in-progress workflow as pending without downloading a report", async () => {
+    const calls = await requestRestProvenanceStatus({
+      run: { status: "in_progress", conclusion: null },
+    });
+    expect(calls.status).toBe(200);
+    expect(calls.body.sourceCommit).toBeNull();
+    expect(calls.body.sourceCommitStatus).toBe("pending");
+    expect(calls.calls.some((url) => url.includes("/artifacts"))).toBe(false);
+  });
+
+  it("labels missing workflow-attempt metadata as unverifiable", async () => {
+    const result = await requestRestProvenanceStatus({
+      run: { run_attempt: 0 },
+    });
+    expect(result.body.sourceCommit).toBeNull();
+    expect(result.body.sourceCommitStatus).toBe("unverifiable");
+    expect(result.body.sourceCommitDetail).toBe(
+      "workflow_run_metadata_incomplete",
+    );
+  });
+
+  it("labels a completed run without its exact report artifact as missing", async () => {
+    const result = await requestRestProvenanceStatus({ artifactItems: [] });
+    expect(result.body.sourceCommit).toBeNull();
+    expect(result.body.sourceCommitStatus).toBe("missing");
+  });
+
+  it("rejects oversized report archives before downloading them", async () => {
+    const result = await requestRestProvenanceStatus({
+      artifactItems: [
+        {
+          id: 123,
+          name: `external-android-report-${provenanceRun.id}`,
+          size_in_bytes: 2 * 1024 * 1024 + 1,
+          expired: false,
+        },
+      ],
+    });
+    expect(result.body.sourceCommit).toBeNull();
+    expect(result.body.sourceCommitStatus).toBe("malformed");
+    expect(
+      result.calls.some((url) => url.includes("/actions/artifacts/123/zip")),
+    ).toBe(false);
+  });
+
+  it("labels invalid report JSON and invalid ZIP data as malformed", async () => {
+    const invalidJson = await requestRestProvenanceStatus({
+      archive: makeMalformedReportArchive(),
+    });
+    expect(invalidJson.body.sourceCommit).toBeNull();
+    expect(invalidJson.body.sourceCommitStatus).toBe("malformed");
+    expect(invalidJson.body.sourceCommitDetail).toBe(
+      "build_report_json_invalid",
+    );
+
+    const invalidZip = await requestRestProvenanceStatus({
+      archive: Buffer.from("not a zip"),
+    });
+    expect(invalidZip.body.sourceCommit).toBeNull();
+    expect(invalidZip.body.sourceCommitStatus).toBe("malformed");
+  });
+
+  it("labels artifact-service failures as unverifiable", async () => {
+    const result = await requestRestProvenanceStatus({
+      artifactListStatus: 503,
+    });
+    expect(result.body.sourceCommit).toBeNull();
+    expect(result.body.sourceCommitStatus).toBe("unverifiable");
+  });
+
+  it("refuses signed artifact redirects outside the trusted storage host", async () => {
+    const result = await requestRestProvenanceStatus({
+      redirectLocation: "https://attacker.example/report.zip",
+    });
+    expect(result.body.sourceCommit).toBeNull();
+    expect(result.body.sourceCommitStatus).toBe("unverifiable");
+    expect(result.body.sourceCommitDetail).toBe("report_redirect_untrusted");
+    expect(result.externalAuthorization).toEqual([]);
   });
 });
 

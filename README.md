@@ -1,3 +1,20 @@
+# CURRENT SOURCE CHECKPOINT — 2026-12-19
+
+This section supersedes the 2026-12-15 HEAD and workflow summary below.
+
+- **Repository / branch / HEAD:** `greentube83-jpg/Emulator-`, `main`, `6187d43320a4a5421cb12ee8dbe5b2cd56a93eed` (2026-12-15).
+- **Local checks on this source line:** **REAL + VERIFIED** — the recorded latest local gate was `pnpm check`, `pnpm lint` (0 warnings), `pnpm test` (84 passed, 2 skipped) and `pnpm test:ui` (49 passed).
+- **Hosted FrameCheck run 49456576856 on this exact HEAD:** build, TypeScript, unit tests, Android UI harness tests, lint, Expo prebuild, debug APK build and KVM setup all passed. The Android Emulator install/exercise/benchmark step failed. GitHub uploaded `android-debug-apk-49456576856` (67,981,059 bytes) and `android-emulator-evidence-49456576856` (1,359,011 bytes). This is a real debug APK and failure-evidence bundle, not a passing emulator smoke. The exact emulator failure cause is not established by the job metadata alone.
+- **External Android Project Pipeline:** source-level hardening is present in the repo. No live external-project dispatch/build/validation was verified in this review. The workflow can build public repositories and transfer bounded APK/AAB candidates; it does not edit source, repair code, sign releases or publish releases.
+- **Agent API boundary:** the source/docs describe scoped REST and stateless MCP capability/build dispatch, status, audit and artifact metadata. They do not provide a general shell, private source checkout/write, autonomous repair, durable agent sessions, webhook delivery or a platform worker queue.
+- **Termux GitHub CLI follow-up — BLOCKED:** on 2026-12-19 the owner could not complete GitHub CLI device authorization. No successful Termux `gh auth` session, Termux-originated push or workflow dispatch was established. This is separate from the GitHub connector's repository access.
+- **Physical Samsung S24 runtime:** **UNVERIFIED**. FrameCheck emulator evidence is not S24 evidence.
+- **Production release/signing:** **BLOCKED** pending an approved release signing identity and a verified release artifact.
+
+The previous 2026-12-15 checkpoint and earlier run history below remain historical evidence. Do not call run 494565 a passing emulator test: its APK build succeeded, but its emulator step failed.
+
+---
+
 # Emulator- — Android Engineering Platform (partial MVP)
 
 ## Current checkpoint — 2026-12-15

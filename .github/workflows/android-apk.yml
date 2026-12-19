@@ -1,17 +1,9 @@
 name: Android Build and FrameCheck Emulator Test
 
 on:
+  # Manual only: the hosted emulator smoke is no longer triggered by
+  # pushes or pull requests (Actions budget). Dispatch to run it.
   workflow_dispatch:
-  push:
-    branches: [main]
-  pull_request:
-
-permissions:
-  contents: read
-
-concurrency:
-  group: android-ci-${{ github.ref }}
-  cancel-in-progress: false
 
 jobs:
   build-and-emulator-smoke:

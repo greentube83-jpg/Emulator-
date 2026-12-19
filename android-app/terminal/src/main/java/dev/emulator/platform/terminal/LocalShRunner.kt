@@ -91,12 +91,8 @@ class LocalShRunner(
                         if (process.waitFor(200, TimeUnit.MILLISECONDS)) break
                         if (System.currentTimeMillis() > deadline) {
                             timedOut = true
-                            process.destroy()
+                            destroyTree(process)
                             if (!process.waitFor(1, TimeUnit.SECONDS)) process.destroyForcibly()
-                            // If a grandchild inherited the output pipes, closing our
-                            // read ends unblocks the pumps instead of waiting for it.
-                            runCatching { process.inputStream.close() }
-                            runCatching { process.errorStream.close() }
                             break
                         }
                     }
@@ -104,7 +100,7 @@ class LocalShRunner(
                 finished = !process.isAlive || runCatching { process.waitFor(1, TimeUnit.SECONDS) }.getOrDefault(false)
 
                 if (!timedOut && !finished) {
-                    process.destroy()
+                    destroyTree(process)
                     process.waitFor(1, TimeUnit.SECONDS)
                 }
                 outJob.join()
@@ -136,5 +132,24 @@ class LocalShRunner(
             runCatching { process.errorStream.close() }
             runCatching { process.outputStream.close() }
         }
+    }
+
+    /**
+     * Destroys the whole process tree: descendants are enumerated while the
+     * parent still owns them, then terminated before the parent. Killing only
+     * the parent can leave an orphaned child holding the output pipes open,
+     * which stalls the reader coroutines until that child exits on its own.
+     * [Process.toHandle] is unavailable on older Android runtimes, so any
+     * failure degrades to destroying the direct child only.
+     */
+    private fun destroyTree(process: Process) {
+        try {
+            process.toHandle().descendants().use { handles ->
+                handles.forEach { handle -> runCatching { handle.destroy() } }
+            }
+        } catch (_: Throwable) {
+            // Older runtime without ProcessHandle — direct destroy follows.
+        }
+        process.destroy()
     }
 }

@@ -31,7 +31,7 @@ enum class JobState {
 
     companion object {
         private val allowed: Map<JobState, Set<JobState>> = mapOf(
-            QUEUED to setOf(PLANNING, PAUSED, CANCELLED),
+            QUEUED to setOf(PLANNING, PAUSED, BLOCKED, CANCELLED),
             PAUSED to setOf(QUEUED, CANCELLED),
             PLANNING to setOf(IMPLEMENTING, BUILDING, TESTING, DIAGNOSING, VERIFYING, BLOCKED, PAUSED, CANCELLED),
             IMPLEMENTING to setOf(BUILDING, TESTING, DIAGNOSING, VERIFYING, BLOCKED, PAUSED, CANCELLED),

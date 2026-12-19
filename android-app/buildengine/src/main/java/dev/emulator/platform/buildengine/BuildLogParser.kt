@@ -8,7 +8,7 @@ object BuildLogParser {
 
     private val taskLine = Regex("""^>\s*Task\s+(:\S+)""")
     private val failedTaskLine = Regex("""Execution failed for task '(:\S+)'""")
-    private val whatWentWrong = Regex("""What went wrong:\s*$""")
+    private val whatWentWrong = Regex("""^\*?\s*What went wrong:\s*$""")
 
     /** Returns the task path for `> Task :module:task` progress lines. */
     fun taskFromLine(line: String): String? =
@@ -24,15 +24,21 @@ object BuildLogParser {
      * first `FAILURE:` block. Returns null when no failure is present.
      */
     fun summarizeFailure(lines: List<String>): String? {
-        if (lines.isEmpty()) return null
+        if (lines.isEmpty() || !containsFailure(lines)) return null
         val failedTask = lines.firstNotNullOfOrNull { failedTaskFromLine(it) }
 
-        val whatIdx = lines.indexOfLast { whatWentWrong.matches(it.trim()) || it.trim() == "What went wrong:" }
-        val detail = if (whatIdx >= 0) {
+        val whatIdx = lines.indexOfLast { whatWentWrong.matches(it.trim()) }
+        val whatDetail = if (whatIdx >= 0) {
             lines.drop(whatIdx + 1)
                 .takeWhile { it.isNotBlank() && !it.startsWith(">") && !it.startsWith("* Try:") }
                 .joinToString("\n")
                 .trim()
+        } else {
+            ""
+        }
+
+        val detail = if (whatDetail.isNotBlank()) {
+            whatDetail
         } else {
             val failureIdx = lines.indexOfLast { it.startsWith("FAILURE:") }
             if (failureIdx >= 0) {
@@ -45,8 +51,11 @@ object BuildLogParser {
             }
         }
 
+        val compilerError = lines.firstOrNull { it.startsWith("e: ") }?.trim()
+
         val summary = buildString {
             if (failedTask != null) append("Task ").append(failedTask).append(" failed. ")
+            if (compilerError != null) append(compilerError).append(' ')
             append(detail)
         }.trim()
 

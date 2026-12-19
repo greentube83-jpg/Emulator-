@@ -29,8 +29,9 @@ class ArtifactScanner {
                     file.extension.equals("apk", ignoreCase = true) -> "APK"
                     file.extension.equals("aab", ignoreCase = true) -> "AAB"
                     file.name.endsWith(".xml") &&
-                        file.parentFile?.name == "connected" &&
-                        file.parentFile?.parentFile?.name == "androidTest-results" -> "TEST_REPORT"
+                        file.path.contains(
+                            "${File.separator}androidTest-results${File.separator}connected${File.separator}",
+                        ) -> "TEST_REPORT"
                     else -> return@forEach
                 }
                 results += FoundArtifact(

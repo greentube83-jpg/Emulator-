@@ -5,7 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.emulator.platform.app.EmulatorApp
 import dev.emulator.platform.app.worker.EngineeringJobWorker
-import dev.emulator.platform.buildengine.BuildOutcome
+import dev.emulator.platform.core.domain.BuildOutcome
 import dev.emulator.platform.core.data.settings.AppSettings
 import dev.emulator.platform.core.data.settings.SecretKeys
 import dev.emulator.platform.core.data.settings.SettingsStore

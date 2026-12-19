@@ -93,6 +93,10 @@ class LocalShRunner(
                             timedOut = true
                             process.destroy()
                             if (!process.waitFor(1, TimeUnit.SECONDS)) process.destroyForcibly()
+                            // If a grandchild inherited the output pipes, closing our
+                            // read ends unblocks the pumps instead of waiting for it.
+                            runCatching { process.inputStream.close() }
+                            runCatching { process.errorStream.close() }
                             break
                         }
                     }

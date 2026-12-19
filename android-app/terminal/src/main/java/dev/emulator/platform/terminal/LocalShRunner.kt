@@ -37,7 +37,7 @@ class LocalShRunner(
         val shell = shellPath().ifBlank { "sh" }
         val process = try {
             ProcessBuilder(listOf(shell, "-c", request.command))
-                .directory(File(cwd))
+                .directory(cwd)
                 .apply {
                     environment().putAll(request.env)
                     redirectErrorStream(false)

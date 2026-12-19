@@ -185,7 +185,7 @@ class WorkerClient(
     } catch (error: retrofit2.HttpException) {
         Result.failure(
             WorkerOfflineException(
-                "Worker responded HTTP ${error.code()} for ${error.response()?.request()?.url}",
+                "Worker responded HTTP ${error.code()} for ${error.response()?.raw()?.request?.url}",
                 error,
             ),
         )

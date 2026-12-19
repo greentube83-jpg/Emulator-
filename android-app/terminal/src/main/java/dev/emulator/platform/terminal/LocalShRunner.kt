@@ -30,7 +30,9 @@ class LocalShRunner(
         onOutput: ((line: String, isError: Boolean) -> Unit)?,
     ): CommandResult = withContext(Dispatchers.IO) {
         val startedAt = System.currentTimeMillis()
-        val cwd = request.cwd?.takeIf { File(it).isDirectory } ?: File("/data/local/tmp").takeIf { it.isDirectory } ?: File(".")
+        val cwd = request.cwd?.let { File(it) }?.takeIf { it.isDirectory }
+            ?: File("/data/local/tmp").takeIf { it.isDirectory }
+            ?: File(".")
         val shell = shellPath().ifBlank { "sh" }
         val process = try {
             ProcessBuilder(listOf(shell, "-c", request.command))

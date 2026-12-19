@@ -42,6 +42,10 @@ class LocalShRunnerTest {
         val result = runner.exec(
             CommandRequest(command = "sleep 30", timeoutMs = 700),
         )
+        println(
+            "DIAG-TIMEOUT timedOut=${result.timedOut} exit=${result.exitCode} " +
+                "dur=${result.durationMs} out=${result.stdout.take(160)} err=${result.stderr.take(160)}",
+        )
         assertTrue(
             "timeout not detected: exit=${result.exitCode} dur=${result.durationMs} " +
                 "out=${result.stdout.take(160)} err=${result.stderr.take(160)}",

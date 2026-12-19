@@ -48,7 +48,7 @@ jobs:
         run: |
           set -o pipefail
           status=0
-          ./gradlew --no-daemon --stacktrace testDebugUnitTest 2>&1 | tee gradle-test.log || status=$?
+          ./gradlew --no-daemon --stacktrace --continue testDebugUnitTest 2>&1 | tee gradle-test.log || status=$?
           {
             echo "<details><summary>gradle testDebugUnitTest exit $status</summary>"
             echo ""
@@ -64,7 +64,9 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "$status" -ne 0 ]; then
             echo "::error::gradle testDebugUnitTest failed with exit $status"
-            grep -E "FAILURE:|What went wrong|Execution failed|Caused by:|^e: |error:|Unresolved|No matching|not found|Exception|Could not|Unsupported|incompatible" gradle-test.log | head -30 | while IFS= read -r line; do echo "::error::$line"; done
+            ERRS=$(grep -E "^e: |^w: .*warning" gradle-test.log | head -8)
+            if [ -z "$ERRS" ]; then ERRS=$(grep -E "FAILURE:|What went wrong|Execution failed|Caused by:|Unresolved|No matching|not found|Exception|Could not|Unsupported|incompatible" gradle-test.log | head -8); fi
+            printf '%s\n' "$ERRS" | while IFS= read -r line; do echo "::error::$line"; done
             exit "$status"
           fi
 
@@ -81,7 +83,7 @@ jobs:
         run: |
           set -o pipefail
           status=0
-          ./gradlew --no-daemon --stacktrace assembleDebug 2>&1 | tee gradle-debug.log || status=$?
+          ./gradlew --no-daemon --stacktrace --continue assembleDebug 2>&1 | tee gradle-debug.log || status=$?
           if [ "$status" -ne 0 ]; then
             {
               echo "<details><summary>gradle assembleDebug exit $status</summary>"
@@ -102,7 +104,7 @@ jobs:
         run: |
           set -o pipefail
           status=0
-          ./gradlew --no-daemon --stacktrace assembleRelease bundleRelease 2>&1 | tee gradle-release.log || status=$?
+          ./gradlew --no-daemon --stacktrace --continue assembleRelease bundleRelease 2>&1 | tee gradle-release.log || status=$?
           if [ "$status" -ne 0 ]; then
             {
               echo "<details><summary>gradle assembleRelease bundleRelease exit $status</summary>"

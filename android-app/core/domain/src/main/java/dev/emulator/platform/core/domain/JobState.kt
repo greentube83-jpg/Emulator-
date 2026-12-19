@@ -67,7 +67,7 @@ object JobStateMachine {
             state = to,
             updatedAt = at,
             currentStep = step ?: job.currentStep,
-            failureExplanation = if (to == PLANNING || to == IMPLEMENTING || to == COMPLETED) null else job.failureExplanation,
+            failureExplanation = if (to == JobState.PLANNING || to == JobState.IMPLEMENTING || to == JobState.COMPLETED) null else job.failureExplanation,
         )
     }
 

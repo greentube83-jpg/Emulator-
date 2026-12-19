@@ -47,8 +47,8 @@ jobs:
       - name: Run unit tests
         run: |
           set -o pipefail
-          ./gradlew --no-daemon --stacktrace testDebugUnitTest 2>&1 | tee gradle-test.log
-          status=$?
+          status=0
+          ./gradlew --no-daemon --stacktrace testDebugUnitTest 2>&1 | tee gradle-test.log || status=$?
           {
             echo "<details><summary>gradle testDebugUnitTest exit $status</summary>"
             echo ""
@@ -80,22 +80,42 @@ jobs:
       - name: Build debug APK
         run: |
           set -o pipefail
-          ./gradlew --no-daemon --stacktrace assembleDebug 2>&1 | tee gradle-debug.log
-          status=$?
+          status=0
+          ./gradlew --no-daemon --stacktrace assembleDebug 2>&1 | tee gradle-debug.log || status=$?
           if [ "$status" -ne 0 ]; then
-            grep -E "^e: |error: |FAILURE:|What went wrong|Execution failed for task|Caused by:|Unresolved reference|None of the following" gradle-debug.log | head -40 | while IFS= read -r line; do echo "::error::$line"; done
-            tail -60 gradle-debug.log
+            {
+              echo "<details><summary>gradle assembleDebug exit $status</summary>"
+              echo ""
+              echo '```'
+              head -40 gradle-debug.log
+              echo '...'
+              tail -80 gradle-debug.log
+              echo '```'
+              echo "</details>"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::gradle assembleDebug failed with exit $status"
+            grep -E "^e: |error: |FAILURE:|What went wrong|Execution failed for task|Caused by:|Unresolved reference|None of the following|Exception" gradle-debug.log | head -40 | while IFS= read -r line; do echo "::error::$line"; done
             exit "$status"
           fi
 
       - name: Build release APK and AAB
         run: |
           set -o pipefail
-          ./gradlew --no-daemon --stacktrace assembleRelease bundleRelease 2>&1 | tee gradle-release.log
-          status=$?
+          status=0
+          ./gradlew --no-daemon --stacktrace assembleRelease bundleRelease 2>&1 | tee gradle-release.log || status=$?
           if [ "$status" -ne 0 ]; then
-            grep -E "^e: |error: |FAILURE:|What went wrong|Execution failed for task|Caused by:|Unresolved reference|None of the following" gradle-release.log | head -40 | while IFS= read -r line; do echo "::error::$line"; done
-            tail -60 gradle-release.log
+            {
+              echo "<details><summary>gradle assembleRelease bundleRelease exit $status</summary>"
+              echo ""
+              echo '```'
+              head -40 gradle-release.log
+              echo '...'
+              tail -80 gradle-release.log
+              echo '```'
+              echo "</details>"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::gradle assembleRelease bundleRelease failed with exit $status"
+            grep -E "^e: |error: |FAILURE:|What went wrong|Execution failed for task|Caused by:|Unresolved reference|None of the following|Exception" gradle-release.log | head -40 | while IFS= read -r line; do echo "::error::$line"; done
             exit "$status"
           fi
 

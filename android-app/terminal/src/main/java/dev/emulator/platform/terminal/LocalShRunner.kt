@@ -8,12 +8,15 @@ import java.io.BufferedReader
 import java.io.File
 import java.io.InputStreamReader
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Executes commands with the local shell (`/system/bin/sh` on Android,
@@ -55,13 +58,17 @@ class LocalShRunner(
             )
         }
 
+        // Pumps run in their own scope: a reader blocked on a pipe still held
+        // open by a lingering grandchild must never keep coroutineScope from
+        // finishing; bounded joins below abandon it instead of waiting.
+        val pumpScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
         try {
             coroutineScope {
                 val stdout = StringBuilder()
                 val stderr = StringBuilder()
                 var truncated = false
 
-                fun pump(reader: BufferedReader, sink: StringBuilder, isError: Boolean) = launch {
+                fun pump(reader: BufferedReader, sink: StringBuilder, isError: Boolean) = pumpScope.launch {
                     try {
                         reader.forEachLine { line ->
                             ensureActive()
@@ -91,7 +98,7 @@ class LocalShRunner(
                         if (process.waitFor(200, TimeUnit.MILLISECONDS)) break
                         if (System.currentTimeMillis() > deadline) {
                             timedOut = true
-                            destroyTree(process)
+                            process.destroy()
                             if (!process.waitFor(1, TimeUnit.SECONDS)) process.destroyForcibly()
                             break
                         }
@@ -100,11 +107,19 @@ class LocalShRunner(
                 finished = !process.isAlive || runCatching { process.waitFor(1, TimeUnit.SECONDS) }.getOrDefault(false)
 
                 if (!timedOut && !finished) {
-                    destroyTree(process)
+                    process.destroy()
                     process.waitFor(1, TimeUnit.SECONDS)
                 }
-                outJob.join()
-                errJob.join()
+                // The direct child exiting does not close pipes still held by
+                // grandchildren; wait briefly for EOF, then abandon the pumps.
+                val drained = withTimeoutOrNull(5_000) {
+                    outJob.join()
+                    errJob.join()
+                }
+                if (drained == null) {
+                    outJob.cancel()
+                    errJob.cancel()
+                }
 
                 if (!timedOut && process.isAlive) timedOut = true
                 val exitCode = if (timedOut) -1 else runCatching { process.exitValue() }.getOrDefault(-1)
@@ -128,28 +143,10 @@ class LocalShRunner(
             process.waitFor(1, TimeUnit.SECONDS)
             throw cancelled
         } finally {
+            pumpScope.cancel()
             runCatching { process.inputStream.close() }
             runCatching { process.errorStream.close() }
             runCatching { process.outputStream.close() }
         }
-    }
-
-    /**
-     * Destroys the whole process tree: descendants are enumerated while the
-     * parent still owns them, then terminated before the parent. Killing only
-     * the parent can leave an orphaned child holding the output pipes open,
-     * which stalls the reader coroutines until that child exits on its own.
-     * [Process.toHandle] is unavailable on older Android runtimes, so any
-     * failure degrades to destroying the direct child only.
-     */
-    private fun destroyTree(process: Process) {
-        try {
-            process.toHandle().descendants().use { handles ->
-                handles.forEach { handle -> runCatching { handle.destroy() } }
-            }
-        } catch (_: Throwable) {
-            // Older runtime without ProcessHandle — direct destroy follows.
-        }
-        process.destroy()
     }
 }

@@ -1,6 +1,35 @@
 # PROJECT_STATUS.md — Emulator- Android Engineering Platform
 
-## Current checkpoint — 2026-12-15
+## Current checkpoint — 2026-12-19 (native android-app)
+
+Snapshot recorded on `arena/5a3f388c-emulator` at `495d467` and subsequent
+docs commit; see `android-app/docs/AUDIT.md` and `android-app/docs/ACCEPTANCE.md`
+for the full evidence tables.
+
+- **Native Android application — REAL + VERIFIED:** 9-module `android-app/`
+  (Compose/Material 3/MVVM, 7 screens, agent tool execution, 13-state job
+  machine, Room/WorkManager persistence, Retrofit/OkHttp worker client,
+  Gradle build engine, device lab). CI [run 50477092013](https://github.com/greentube83-jpg/Emulator-/actions/runs/50477092013)
+  is green end-to-end: all 49 Kotlin unit tests, `assembleDebug`, artifact
+  `emulator-apks` (11.4 MB) + `emulator-unit-test-reports`.
+- **Timeout hardening — REAL + VERIFIED:** `LocalShRunner` no longer stalls
+  when a grandchild process holds output pipes open (independent pump scope +
+  bounded joins); verified green in the same run after diagnosing
+  `dur=30015` in run 50474971874.
+- **CI policy — REAL + VERIFIED:** push triggers only the basic
+  `emulator-android.yml` (unit tests + debug APK, paths-filtered);
+  `android-apk.yml` (hosted emulator smoke), `android-project.yml`, and
+  `android-release.yml` are `workflow_dispatch` only.
+- **Termux bridge — REAL + VERIFIED (static):** `termux-bridge/` committed
+  (loopback-bound, key-gated `server.py`; syntax-checked; client test harness).
+- **Local gate re-runs at audit:** vitest 71 passed/2 skipped, tsc, eslint,
+  pytest workflow-security 19+8 subtests, tree-sitter Kotlin audit 51 files
+  0 issues, `bash -n` on 5 scripts, YAML parse of 4 workflows — all green.
+- **Still BLOCKED / UNVERIFIED:** physical Galaxy S24 install/launch/device
+  lab; live model-server agent runs; hosted emulator automation (runner
+  image); release APK/AAB signing (pending credentials).
+
+## Checkpoint — 2026-12-15 (external pipeline workstream)
 
 Snapshot recorded on `main` at `421053ce`; subsequently integrated into `arena/5a3f388c-emulator` together with the native `android-app/` work.
 

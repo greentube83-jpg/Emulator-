@@ -1,3 +1,3 @@
-import DashboardScreen from "@/components/benchmark/DashboardScreen";
+import PlatformHomeScreen from "@/components/platform/PlatformHomeScreen";
 
-export default DashboardScreen;
+export default PlatformHomeScreen;

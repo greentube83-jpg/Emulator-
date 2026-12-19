@@ -1,0 +1,133 @@
+name: Approved Android Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publish the approved APK/AAB as a GitHub Release
+        required: true
+        default: false
+        type: boolean
+      release_tag:
+        description: Git tag for the release
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release-${{ inputs.release_tag }}
+  cancel-in-progress: false
+
+jobs:
+  build-release:
+    name: Build approved signed APK and AAB
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: release-approval
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Enable pnpm
+        run: corepack enable
+
+      - name: Install JavaScript dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Verify project checks
+        run: |
+          pnpm check
+          pnpm test
+          pnpm lint
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Require protected signing secrets
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          for value in KEYSTORE_B64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [[ -z "${!value}" ]]; then
+              echo "Missing required protected signing secret: $value" >&2
+              exit 1
+            fi
+          done
+
+      - name: Generate Android project
+        run: CI=1 npx expo prebuild --platform android --no-install --non-interactive
+
+      - name: Configure protected release signing
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_FILE: ${{ github.workspace }}/android/release-upload.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          umask 077
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > android/release-upload.jks
+          python3 scripts/configure-android-release-signing.py
+
+      - name: Build signed release APK and AAB
+        working-directory: android
+        run: ./gradlew --no-daemon --stacktrace assembleRelease bundleRelease
+
+      - name: Validate and checksum release artifacts
+        run: |
+          shopt -s nullglob
+          artifacts=(android/app/build/outputs/apk/release/*.apk android/app/build/outputs/bundle/release/*.aab)
+          if (( ${#artifacts[@]} == 0 )); then
+            echo 'No signed release APK/AAB artifacts were produced' >&2
+            exit 1
+          fi
+          mkdir -p release-evidence
+          sha256sum "${artifacts[@]}" | tee release-evidence/SHA256SUMS
+          git rev-parse HEAD > release-evidence/source-commit.txt
+          printf '%s\n' "$GITHUB_RUN_ID" > release-evidence/workflow-run.txt
+
+      - name: Upload signed release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-release-${{ github.run_id }}
+          path: |
+            android/app/build/outputs/apk/release/*.apk
+            android/app/build/outputs/bundle/release/*.aab
+            release-evidence/**
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Publish approved GitHub Release
+        if: ${{ inputs.publish_release }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          git fetch --tags --force
+          if git rev-parse "$TAG" >/dev/null 2>&1; then
+            echo "Tag already exists: $TAG" >&2
+            exit 1
+          fi
+          git tag "$TAG" "$GITHUB_SHA"
+          git push origin "$TAG"
+          gh release create "$TAG" \
+            android/app/build/outputs/apk/release/*.apk \
+            android/app/build/outputs/bundle/release/*.aab \
+            release-evidence/SHA256SUMS \
+            --verify-tag \
+            --title "$TAG" \
+            --notes "Approved signed Android release from $GITHUB_SHA. See SHA256SUMS for artifact integrity."

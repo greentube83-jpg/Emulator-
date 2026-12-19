@@ -42,8 +42,15 @@ class LocalShRunnerTest {
         val result = runner.exec(
             CommandRequest(command = "sleep 30", timeoutMs = 700),
         )
-        assertTrue(result.timedOut)
-        assertFalse(result.success)
+        assertTrue(
+            "timeout not detected: exit=${result.exitCode} dur=${result.durationMs} " +
+                "out=${result.stdout.take(160)} err=${result.stderr.take(160)}",
+            result.timedOut,
+        )
+        assertFalse(
+            "success=true despite timeout: exit=${result.exitCode} dur=${result.durationMs}",
+            result.success,
+        )
         assertTrue("expected short duration, got ${result.durationMs}", result.durationMs < 15_000)
     }
 

@@ -8,6 +8,8 @@
 | **Server platform (MCP/REST)** | `server/` | Hosted agent API, build dispatch and task store (see `docs-agent-api.md`). |
 | **FrameCheck** | repository root (Expo) | On-device Android graphics/visual-performance tester. |
 | **Evidence & status** | `PROJECT_STATUS.md`, `docs-external-android-pipeline.md` | Hosted-run evidence ledger and external build pipeline guide. |
+| **Termux bridge** | [`termux-bridge/`](termux-bridge/) | Standalone Termux command runner for ChatGPT/Claude: API-key auth, `safe`/`full` modes, loopback-only bind on the default key, ngrok/tunnel setup (`termux-bridge/README.md`). |
+| **Local APK build** | `scripts/build-android-debug-apk.sh`, `docs/local-android-apk.md` | One-command local Expo Android debug APK build for the FrameCheck app. |
 
 ## Current checkpoint — 2026-12-15
 

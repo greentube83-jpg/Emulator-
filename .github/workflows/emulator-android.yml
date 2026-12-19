@@ -45,7 +45,15 @@ jobs:
         run: chmod +x gradlew
 
       - name: Run unit tests
-        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon --stacktrace testDebugUnitTest 2>&1 | tee gradle-test.log
+          status=$?
+          if [ "$status" -ne 0 ]; then
+            grep -E "^e: |error: |FAILURE:|What went wrong|Execution failed for task|Caused by:|Unresolved reference|None of the following" gradle-test.log | head -40 | while IFS= read -r line; do echo "::error::$line"; done
+            tail -60 gradle-test.log
+            exit "$status"
+          fi
 
       - name: Upload test reports
         if: always()
@@ -57,10 +65,26 @@ jobs:
           retention-days: 14
 
       - name: Build debug APK
-        run: ./gradlew --no-daemon --stacktrace assembleDebug
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon --stacktrace assembleDebug 2>&1 | tee gradle-debug.log
+          status=$?
+          if [ "$status" -ne 0 ]; then
+            grep -E "^e: |error: |FAILURE:|What went wrong|Execution failed for task|Caused by:|Unresolved reference|None of the following" gradle-debug.log | head -40 | while IFS= read -r line; do echo "::error::$line"; done
+            tail -60 gradle-debug.log
+            exit "$status"
+          fi
 
       - name: Build release APK and AAB
-        run: ./gradlew --no-daemon --stacktrace assembleRelease bundleRelease
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon --stacktrace assembleRelease bundleRelease 2>&1 | tee gradle-release.log
+          status=$?
+          if [ "$status" -ne 0 ]; then
+            grep -E "^e: |error: |FAILURE:|What went wrong|Execution failed for task|Caused by:|Unresolved reference|None of the following" gradle-release.log | head -40 | while IFS= read -r line; do echo "::error::$line"; done
+            tail -60 gradle-release.log
+            exit "$status"
+          fi
 
       - name: Collect artifacts and compute SHA-256
         run: |
